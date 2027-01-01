@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearLogEntity::class,
         StyleFeedbackEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(GarmentConverters::class)
@@ -75,6 +75,14 @@ abstract class ClosetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `totalWearCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `garments` SET `totalWearCount` = `wearCount`")
+                db.execSQL("ALTER TABLE `wear_logs` ADD COLUMN `isPlanned` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: ClosetDatabase? = null
 
@@ -85,7 +93,7 @@ abstract class ClosetDatabase : RoomDatabase() {
                     ClosetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

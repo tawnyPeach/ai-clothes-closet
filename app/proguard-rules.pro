@@ -8,6 +8,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.aicloset.app.**$$serializer { *; }
+-keep @kotlinx.serialization.Serializable class com.aicloset.app.** { *; }
 -keepclassmembers class com.aicloset.app.** {
     *** Companion;
 }
@@ -27,3 +28,9 @@
 # Jetpack Glance widgets
 -keep class androidx.glance.** { *; }
 -keep class com.aicloset.app.widget.** { *; }
+
+# WorkManager workers and domain models
+-keep class * extends androidx.work.CoroutineWorker { *; }
+-keep class com.aicloset.app.data.worker.** { *; }
+-keep class com.aicloset.app.domain.model.** { *; }
+

@@ -1,68 +1,41 @@
-# AI Closet (v2.0)
+# AI Closet (v2.1) — Offline-First Native Android Wardrobe & Stylist
 
-An offline-first native Android wardrobe OS built with Kotlin, Jetpack Compose, Material 3, Room (v2 with automatic `1 → 2` migration), DataStore, Jetpack Glance, ML Kit Subject Segmentation, Open-Meteo weather/geocoding, and the Gemini Developer REST API (via Ktor + `kotlinx.serialization` so your locally stored API key works without a backend server). All wardrobe data, wear logs, feedback, and PNG cutouts stay privately on your phone.
+A complete, offline-first native Android AI Clothes Closet app built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room v3 (KSP)**, **WorkManager**, **Jetpack Glance Widgets**, **DataStore**, **ML Kit Subject Segmentation**, **Open-Meteo Weather & Geocoding**, and the **Gemini Developer REST API** (BYOK — no backend server required).
 
-## Features
+All photos, transparent cutouts, wardrobe history, wear logs, and API settings stay strictly local on your device.
 
-### Closet (`ClosetScreen`)
-- **Multi-Closet Sections & Capsules:** Switch between **Active Closet**, **Seasonal Box**, and **Wishlist**, with optional `capsuleTag`, `brand`, and `price` (live cost-per-wear) fields.
-- **Frictionless Capture & Auto-Tagging (`+ Add Item`):** Take a photo (`TakePicture` via `FileProvider`) or pick multiple gallery images (`PickMultipleVisualMedia`). Uses `ImageDecoder` (API 28+, HEIC/EXIF/software `ARGB_8888`) with `BitmapFactory` fallback → ML Kit Subject Segmentation → Gemini Vision structured JSON tagging → sequential batch import with 4s delay and HTTP `429` exponential backoff.
-- **Cutout Touch-Up Brush & Original Toggle:** Toggle any garment between its ML Kit cutout and saved original photo, refine edges with an interactive **Erase / Restore** finger brush canvas, or **Re-Tag with AI** anytime.
-- **Search, Sort & Rediscovery:** Search by name, color, fabric, brand, or capsule; sort by *Newest*, *Most Worn*, *Least Worn*, or *Name A–Z*; filter by Category, Season, and Status; **Did Laundry** button resets all `IN_LAUNDRY` items; rediscovery nudge highlights unworn/forgotten pieces with 1-tap **Style It**.
+## What's New in v2.1
+- **Lifetime Wear Count (Bug Fix):** Added `totalWearCount` via zero-data-loss Room `MIGRATION_2_3`. Tapping **Did Laundry** resets `wearCount` (since wash) without wiping **Cost-Per-Wear**, **Most Worn**, or **Needs Rotation** stats.
+- **Free On-Device Studio Look:** Neutral studio grey garment stages (`#ECEEF0` light / `#242629` dark) with soft contact shadows plus optional gentle on-device white-balance & exposure polish strictly on opaque garment pixels.
+- **Aligned Cutout Touch-Up (Bug Fix):** Cutout and original photo are cropped with the exact same foreground bounding box (`36px` margin). `CutoutBrushDialog` locks to the cutout aspect ratio with a transparency checkerboard and includes a **Re-align** button for older v1/v2 garments.
+- **Offline Manual Add, Attach/Replace Photo & Copy Studio Prompt:** Add items 100% offline with zero API key needed, attach or replace photos (e.g., turning Gap Analyzer wishlist items into real pieces), or copy a tailored e-commerce studio prompt in 1 tap.
+- **Background-Safe Batch Imports (`WorkManager`):** Multi-photo gallery imports and multi-image shares (`ACTION_SEND_MULTIPLE`) are staged safely on disk and processed sequentially with notifications and a Cancel button.
+- **Multi-Select Bulk Actions:** Long-press any card in Closet to bulk move between Active / Seasonal Box / Wishlist, mark Clean or Laundry, or delete.
+- **Wear Calendar Logging & Planning:** Single-item **Log Wear** now records on the Calendar. Add past/today outfits or **Plan Ahead** future looks from Saved Looks or Active items, mark planned looks worn, and delete entries with confirmation.
+- **Hardened Backup & Restore:** Restore now requires a confirmation dialog, extracts & validates `backup.json` in a temp cache directory before touching live files or Room DB, and cleans up orphaned old PNGs.
+- **Smarter Adaptive Morning Widget:** Day/night colors, up to 3 garment thumbnails, plus optional daily `WorkManager` auto-refresh and morning notification that automatically promotes today's planned Calendar look.
+- **Flat-Lay Lookbook Previews & PNG Share:** Saved collage cards render live miniature flat-lays; share crisp **1080×1350** studio-grey outfit cards via the Android share sheet.
+- **Quality-of-Life:** **Light / Dark / System** theme toggle, **Use GPS** current-location lookup (`LocationManager` + `Geocoder`), geocoding fallback for spellings like `"Marrakech"`, and an **R8-minified Release APK** built alongside the Debug APK.
 
-### AI Stylist (`StylistScreen`)
-- **Daily Outfits:** Weather-aware 3-outfit suggestions using only `CLEAN` and `WORN` active items, avoiding recently worn combinations, and adapting to your **Personal Style Memory** (notes + thumbs up/down feedback). Pin up to 3 **Anchor Pieces** (*"Style Around This"*).
-- **Packing List Mode:** Search any destination via Open-Meteo Geocoding, pick trip duration (1–14 days) and vibe, and get a weather-informed minimal capsule with checkable items, day-by-day looks, and packing tips.
-- **Flat-Lay Lookbook Canvas:** Bookmark AI outfits or build custom looks on a drag/pinch/rotate cutout board and save them to your Lookbook.
-- **Morning Outfit Widget (Jetpack Glance):** Add the **Today's Outfit** home-screen widget to see weather + your top look with a 1-tap **Wear It** action.
+*(Zero data loss: upgrades seamlessly over v1.0/v2.0 installs with `MIGRATION_1_2` and `MIGRATION_2_3`.)*
 
-### Insights & Gap Analyzer (`InsightsScreen`)
-- **AI Wardrobe Gap Analyzer:** Audits your active wardrobe against local climate and style goals, producing a 0–100 **Versatility Score**, strengths, prioritized **Missing Essentials** (with real closet cutout thumbnails showing what pairs well + 1-tap **Add to Wishlist**), overrepresented areas to skip buying, and seasonal coverage notes — cached locally for offline viewing.
-- **"Should I Buy This?" (Share Sheet + In-App):** Share any product image from Chrome/shopping apps directly to AI Closet (`ACTION_SEND`), or pick from gallery. Gemini checks for duplicates, lists matching owned pieces, estimates new outfits unlocked, gives a `BUY` / `CONSIDER` / `SKIP` verdict, and lets you save to Wishlist or Active Closet.
-- **Wardrobe Stats & Wear Calendar:** Offline counts, category/season breakdowns, top colors, total wardrobe value & cost-per-wear, most-worn staples, rediscovery list, and a monthly outfit calendar.
+## CI / Installing the APK
+GitHub Actions runs on every push to `main` and builds two artifacts:
+1. **`ai-closet-debug-apk`** (`app-debug.apk`) — primary upgrade APK compatible with earlier debug installs.
+2. **`ai-closet-release-r8-apk`** (`app-release.apk`) — R8-minified & resource-shrunk release build signed with the debug key for fast, compact installs.
 
-### Settings (`SettingsScreen`)
-- `GEMINI_API_KEY` stored locally in DataStore + **Test API Key** button.
-- Model selector: `gemini-3.5-flash-lite` (default) or `gemini-3.8-flash`.
-- **City Search** via Open-Meteo Geocoding alongside manual coordinates and presets (defaults to **Casablanca**: `33.5731`, `-7.5898`).
-- **Personal Style Memory** notes, currency selector (`MAD`, `$`, `€`, `£`), and learned likes/dislikes management.
-- **Backup & Restore (`.zip`):** Exports/restores Room DB + PNG cutouts (API key omitted) via Android's Storage Access Framework — works with both local storage and Google Drive.
+Download the artifact from the Actions tab, unzip, and install on your Android phone (Android 8.0 / API 26+).
+
+## Local Build & Tests
+```bash
+./gradlew testDebugUnitTest assembleDebug assembleRelease
+```
 
 ## Architecture
-
-```
-app/src/main/java/com/aicloset/app/
-├── data/
-│   ├── ai/          # GeminiModels.kt, GeminiStylistService.kt (Gemini v1beta REST API via Ktor)
-│   ├── local/       # Room v2 DB + MIGRATION_1_2, DAOs, SettingsDataStore, GarmentImageProcessor, ClosetBackupManager
-│   ├── remote/      # OpenMeteoDto.kt, WeatherService.kt (Forecast + Multi-Day + Geocoding)
-│   └── repository/  # ClosetRepository.kt
-├── domain/
-│   ├── model/       # Enums, UserSettings, WeatherSnapshot, OutfitSuggestion, Canvas/Widget/Brush models
-│   └── usecase/     # ImportGarmentsUseCase, ClosetAnalyticsCalculator, StyleProfileBuilder
-├── widget/          # MorningOutfitWidget, MorningOutfitWidgetReceiver (Jetpack Glance 1.1.1)
-├── ui/
-│   ├── closet/      # ClosetScreen, GarmentEditSheet, CutoutBrushDialog, ClosetViewModel
-│   ├── stylist/     # StylistScreen, LookbookCanvasDialog, StylistViewModel
-│   ├── insights/    # InsightsScreen, PurchaseCheckSheet, InsightsViewModel
-│   ├── settings/    # SettingsScreen, SettingsViewModel
-│   ├── navigation/  # 4-tab ClosetNavHost + ACTION_SEND Share Sheet host
-│   └── theme/       # Material 3 light/dark theme tokens
-├── AppContainer.kt
-├── ClosetApplication.kt
-└── MainActivity.kt
-```
-
-## Build, Upgrade & CI
-
-### Upgrading from v1.0
-Installing the v2.0 APK (`versionCode = 2`) over v1.0 keeps all existing garments and images intact via Room `MIGRATION_1_2`.
-
-### GitHub Actions
-Push to `main` or trigger **Build Debug APK** manually via `workflow_dispatch`, then download **`ai-closet-debug-apk`** from **Artifacts**.
-
-### Local Build
-```bash
-./gradlew testDebugUnitTest assembleDebug
-```
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+- `data/local/`: Room v3 DB (`ClosetDatabase`, `GarmentEntity`, `OutfitHistoryEntities`), `SettingsDataStore`, `GarmentImageProcessor`, `OutfitShareRenderer`, `ClosetBackupManager`, `DeviceLocationHelper`
+- `data/remote/`: Open-Meteo current/multi-day weather + fallback Geocoding (`WeatherService`)
+- `data/ai/`: Direct Ktor REST Gemini client (`GeminiStylistService`) with exponential backoff on HTTP `429`
+- `data/worker/`: `BatchImportWorker`, `MorningWidgetRefreshWorker`
+- `domain/`: Enums, models, `ClosetAnalyticsCalculator`, `StyleProfileBuilder`, `ImportGarmentsUseCase`
+- `widget/`: Jetpack Glance `MorningOutfitWidget` & `MorningOutfitWidgetReceiver`
+- `ui/`: Compose Material 3 screens (`Closet`, `Stylist`, `Insights`, `Settings`), `StudioGarmentStage`, `ManualAddGarmentSheet`, `CutoutBrushDialog`, `LookbookCanvasDialog`, `PurchaseCheckSheet`

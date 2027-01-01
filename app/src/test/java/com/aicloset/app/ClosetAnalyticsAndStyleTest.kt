@@ -68,6 +68,31 @@ class ClosetAnalyticsAndStyleTest {
         assertTrue(summary.contains("Too warm"))
     }
 
+    @Test
+    fun laundryReset_preservesLifetimeStatsAndCostPerWear() {
+        val now = 100L * 24L * 60L * 60L * 1000L
+        val yesterday = now - (1L * 24L * 60L * 60L * 1000L)
+
+        // Simulates a T-shirt that was worn 6 times lifetime, then washed (wearCount reset to 0)
+        val washedTee = sampleGarment(
+            id = 10,
+            name = "Washed White Tee",
+            category = "TOP",
+            color = "White",
+            wearCount = 0,
+            totalWearCount = 6,
+            price = 300.0,
+            lastWornAt = yesterday
+        )
+
+        val stats = ClosetAnalyticsCalculator.calculate(listOf(washedTee), nowMillis = now)
+
+        assertEquals(1, stats.bestValueItems.size)
+        assertEquals(50.0, stats.bestValueItems.first().costPerWear, 0.001)
+        assertEquals(10L, stats.mostWornItems.first().id)
+        assertTrue("Recently worn washed tee must not be flagged as unworn rediscovery", stats.rediscoveryItems.isEmpty())
+    }
+
     private fun sampleGarment(
         id: Long,
         name: String,
@@ -75,6 +100,7 @@ class ClosetAnalyticsAndStyleTest {
         color: String,
         section: ClosetSection = ClosetSection.ACTIVE,
         wearCount: Int = 0,
+        totalWearCount: Int = wearCount,
         price: Double? = null,
         lastWornAt: Long? = null
     ) = GarmentEntity(
@@ -90,6 +116,7 @@ class ClosetAnalyticsAndStyleTest {
         seasons = listOf("AUTUMN"),
         fit = "REGULAR",
         wearCount = wearCount,
+        totalWearCount = totalWearCount,
         maxWearsBeforeWash = 4,
         lastWornAt = lastWornAt,
         closetSection = section.name,

@@ -3,12 +3,15 @@ package com.aicloset.app.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aicloset.app.data.ai.WardrobeAnalysisResult
+import com.aicloset.app.domain.model.AppThemeMode
 import com.aicloset.app.domain.model.DefaultLocations
 import com.aicloset.app.domain.model.SupportedGeminiModels
 import com.aicloset.app.domain.model.UserSettings
@@ -43,6 +46,11 @@ class SettingsDataStore(private val context: Context) {
         val LONGITUDE = doublePreferencesKey("longitude")
         val STYLE_NOTES = stringPreferencesKey("style_notes")
         val CURRENCY_SYMBOL = stringPreferencesKey("currency_symbol")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val STUDIO_POLISH_ENABLED = booleanPreferencesKey("studio_polish_enabled")
+        val MORNING_WIDGET_AUTO_REFRESH = booleanPreferencesKey("morning_widget_auto_refresh")
+        val MORNING_NOTIFICATION_ENABLED = booleanPreferencesKey("morning_notification_enabled")
+        val MORNING_REFRESH_HOUR = intPreferencesKey("morning_refresh_hour")
         val CACHED_WARDROBE_ANALYSIS_JSON = stringPreferencesKey("cached_wardrobe_analysis_json")
         val CACHED_WARDROBE_ANALYSIS_AT = longPreferencesKey("cached_wardrobe_analysis_at")
         val WIDGET_OUTFIT_JSON = stringPreferencesKey("widget_outfit_json")
@@ -57,7 +65,12 @@ class SettingsDataStore(private val context: Context) {
             latitude = prefs[Keys.LATITUDE] ?: DefaultLocations.DEFAULT_LATITUDE,
             longitude = prefs[Keys.LONGITUDE] ?: DefaultLocations.DEFAULT_LONGITUDE,
             styleNotes = prefs[Keys.STYLE_NOTES].orEmpty(),
-            currencySymbol = prefs[Keys.CURRENCY_SYMBOL]?.takeIf { it.isNotBlank() } ?: "MAD"
+            currencySymbol = prefs[Keys.CURRENCY_SYMBOL]?.takeIf { it.isNotBlank() } ?: "MAD",
+            themeMode = AppThemeMode.fromStringOrDefault(prefs[Keys.THEME_MODE]),
+            studioPolishEnabled = prefs[Keys.STUDIO_POLISH_ENABLED] ?: true,
+            morningWidgetAutoRefresh = prefs[Keys.MORNING_WIDGET_AUTO_REFRESH] ?: true,
+            morningNotificationEnabled = prefs[Keys.MORNING_NOTIFICATION_ENABLED] ?: false,
+            morningRefreshHour = (prefs[Keys.MORNING_REFRESH_HOUR] ?: 7).coerceIn(5, 11)
         )
     }
 
@@ -91,6 +104,11 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LONGITUDE] = settings.longitude
             prefs[Keys.STYLE_NOTES] = settings.styleNotes.trim()
             prefs[Keys.CURRENCY_SYMBOL] = settings.currencySymbol.trim().ifBlank { "MAD" }
+            prefs[Keys.THEME_MODE] = settings.themeMode.name
+            prefs[Keys.STUDIO_POLISH_ENABLED] = settings.studioPolishEnabled
+            prefs[Keys.MORNING_WIDGET_AUTO_REFRESH] = settings.morningWidgetAutoRefresh
+            prefs[Keys.MORNING_NOTIFICATION_ENABLED] = settings.morningNotificationEnabled
+            prefs[Keys.MORNING_REFRESH_HOUR] = settings.morningRefreshHour.coerceIn(5, 11)
         }
     }
 

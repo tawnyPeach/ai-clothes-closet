@@ -33,7 +33,7 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
+import androidx.glance.color.ColorProvider
 import com.aicloset.app.ClosetApplication
 import com.aicloset.app.MainActivity
 import com.aicloset.app.domain.model.WidgetOutfitSnapshot
@@ -45,11 +45,13 @@ class MorningOutfitWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appContainer = (context.applicationContext as ClosetApplication).container
         val snapshot = appContainer.settingsDataStore.getWidgetOutfitSnapshot()
-        val thumbBitmap = snapshot?.primaryImagePath?.let { loadWidgetThumbnail(it) }
+        val thumbBitmaps = snapshot?.resolvedImagePaths()
+            ?.mapNotNull { loadWidgetThumbnail(it) }
+            .orEmpty()
 
         provideContent {
             GlanceTheme {
-                WidgetBody(snapshot = snapshot, thumbnail = thumbBitmap)
+                WidgetBody(snapshot = snapshot, thumbnails = thumbBitmaps)
             }
         }
     }
@@ -57,12 +59,12 @@ class MorningOutfitWidget : GlanceAppWidget() {
     @androidx.compose.runtime.Composable
     private fun WidgetBody(
         snapshot: WidgetOutfitSnapshot?,
-        thumbnail: Bitmap?
+        thumbnails: List<Bitmap>
     ) {
-        val cardBg = ColorProvider(Color(0xFFF5F2EC))
-        val titleColor = ColorProvider(Color(0xFF1C1C1A))
-        val subtleColor = ColorProvider(Color(0xFF5C5A54))
-        val accentBg = ColorProvider(Color(0xFFDCE7DC))
+        val cardBg = ColorProvider(day = Color(0xFFF5F2EC), night = Color(0xFF1D1F1B))
+        val titleColor = ColorProvider(day = Color(0xFF1C1C1A), night = Color(0xFFECEAE4))
+        val subtleColor = ColorProvider(day = Color(0xFF5C5A54), night = Color(0xFFB3B0A7))
+        val studioTileBg = ColorProvider(day = Color(0xFFECEEF0), night = Color(0xFF282B2E))
 
         Column(
             modifier = GlanceModifier
@@ -88,47 +90,49 @@ class MorningOutfitWidget : GlanceAppWidget() {
                     onClick = actionStartActivity<MainActivity>()
                 )
             } else {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (thumbnail != null) {
-                        Box(
-                            modifier = GlanceModifier
-                                .size(62.dpGlance)
-                                .background(accentBg)
-                                .cornerRadius(14.dpGlance)
-                                .padding(4.dpGlance),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                provider = ImageProvider(thumbnail),
-                                contentDescription = snapshot.outfitName,
-                                modifier = GlanceModifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(modifier = GlanceModifier.width(12.dpGlance))
-                    }
-
-                    Column(modifier = GlanceModifier.defaultWeight()) {
-                        Text(
-                            text = "${snapshot.locationLabel} · ${snapshot.weatherLine}",
-                            style = TextStyle(color = subtleColor),
-                            maxLines = 1
-                        )
-                        Text(
-                            text = snapshot.outfitName,
-                            style = TextStyle(color = titleColor, fontWeight = FontWeight.Bold),
-                            maxLines = 1
-                        )
-                        if (snapshot.itemNames.isNotEmpty()) {
-                            Text(
-                                text = snapshot.itemNames.joinToString(" · "),
-                                style = TextStyle(color = subtleColor),
-                                maxLines = 1
-                            )
+                Text(
+                    text = "${snapshot.locationLabel} · ${snapshot.weatherLine}",
+                    style = TextStyle(color = subtleColor),
+                    maxLines = 1
+                )
+                Text(
+                    text = snapshot.outfitName,
+                    style = TextStyle(color = titleColor, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                if (thumbnails.isNotEmpty()) {
+                    Spacer(modifier = GlanceModifier.height(8.dpGlance))
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.Start,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        thumbnails.take(3).forEachIndexed { idx, bmp ->
+                            if (idx > 0) {
+                                Spacer(modifier = GlanceModifier.width(8.dpGlance))
+                            }
+                            Box(
+                                modifier = GlanceModifier
+                                    .size(56.dpGlance)
+                                    .background(studioTileBg)
+                                    .cornerRadius(12.dpGlance)
+                                    .padding(4.dpGlance),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    provider = ImageProvider(bmp),
+                                    contentDescription = snapshot.itemNames.getOrNull(idx) ?: snapshot.outfitName,
+                                    modifier = GlanceModifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
+                } else if (snapshot.itemNames.isNotEmpty()) {
+                    Text(
+                        text = snapshot.itemNames.joinToString(" · "),
+                        style = TextStyle(color = subtleColor),
+                        maxLines = 1
+                    )
                 }
 
                 Spacer(modifier = GlanceModifier.height(10.dpGlance))

@@ -1,5 +1,6 @@
 package com.aicloset.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -24,7 +25,9 @@ data class WearLogEntity(
     val outfitName: String,
     val itemIds: List<Long>,
     val weatherSummary: String? = null,
-    val loggedAt: Long = System.currentTimeMillis()
+    val loggedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0")
+    val isPlanned: Boolean = false
 )
 
 @Entity(tableName = "style_feedback")

@@ -3,6 +3,9 @@
     <cache-path
         name="camera_captures"
         path="camera_captures/" />
+    <cache-path
+        name="shared_outfits"
+        path="shared_outfits/" />
     <files-path
         name="garments"
         path="garments/" />

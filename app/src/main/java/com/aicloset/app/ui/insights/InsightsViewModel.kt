@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aicloset.app.data.ai.MissingApiKeyException
 import com.aicloset.app.data.local.GarmentEntity
+import com.aicloset.app.data.local.SavedOutfitEntity
 import com.aicloset.app.data.local.WearLogEntity
 import com.aicloset.app.data.repository.ClosetRepository
 import com.aicloset.app.domain.model.ClosetSection
@@ -39,6 +40,8 @@ data class InsightsUiState(
     val addedWishlistTitles: Set<String> = emptySet(),
     val analytics: ClosetAnalytics = ClosetAnalyticsCalculator.calculate(emptyList()),
     val allGarmentsById: Map<Long, GarmentEntity> = emptyMap(),
+    val activeGarments: List<GarmentEntity> = emptyList(),
+    val savedOutfits: List<SavedOutfitEntity> = emptyList(),
     val wearLogs: List<WearLogEntity> = emptyList(),
     val selectedMonth: YearMonth = YearMonth.now(),
     val selectedDate: LocalDate = LocalDate.now(),
@@ -75,18 +78,28 @@ class InsightsViewModel(
 
     private val localState = MutableStateFlow(InsightsLocalState())
 
-    val uiState: StateFlow<InsightsUiState> = combine(
-        localState,
+    private val dataFlow = combine(
         repository.garmentsFlow,
         repository.wearLogsFlow,
+        repository.savedOutfitsFlow,
         repository.cachedWardrobeAnalysisFlow,
         repository.settingsFlow
-    ) { state, garments, wearLogs, cachedAnalysis, settings ->
-        val byId = garments.associateBy { it.id }
-        val resolvedAnalysis = cachedAnalysis?.let {
+    ) { garments, wearLogs, savedOutfits, cachedAnalysis, settings ->
+        InsightsDataBundle(garments, wearLogs, savedOutfits, cachedAnalysis, settings)
+    }
+
+    val uiState: StateFlow<InsightsUiState> = combine(
+        localState,
+        dataFlow
+    ) { state, data ->
+        val byId = data.garments.associateBy { it.id }
+        val active = data.garments.filter {
+            ClosetSection.fromStringOrDefault(it.closetSection) == ClosetSection.ACTIVE
+        }
+        val resolvedAnalysis = data.cachedAnalysis?.let {
             repository.resolveWardrobeAnalysis(it, byId)
         }
-        val analytics = ClosetAnalyticsCalculator.calculate(garments)
+        val analytics = ClosetAnalyticsCalculator.calculate(data.garments)
 
         InsightsUiState(
             mode = state.mode,
@@ -97,11 +110,13 @@ class InsightsViewModel(
             addedWishlistTitles = state.addedWishlistTitles,
             analytics = analytics,
             allGarmentsById = byId,
-            wearLogs = wearLogs,
+            activeGarments = active,
+            savedOutfits = data.savedOutfits,
+            wearLogs = data.wearLogs,
             selectedMonth = state.selectedMonth,
             selectedDate = state.selectedDate,
-            currencySymbol = settings.currencySymbol,
-            hasApiKey = settings.geminiApiKey.isNotBlank(),
+            currencySymbol = data.settings.currencySymbol,
+            hasApiKey = data.settings.geminiApiKey.isNotBlank(),
             errorMessage = state.errorMessage,
             snackbarMessage = state.snackbarMessage,
             isEvaluatingPurchase = state.isEvaluatingPurchase,
@@ -113,6 +128,14 @@ class InsightsViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = InsightsUiState()
+    )
+
+    private data class InsightsDataBundle(
+        val garments: List<GarmentEntity>,
+        val wearLogs: List<WearLogEntity>,
+        val savedOutfits: List<SavedOutfitEntity>,
+        val cachedAnalysis: com.aicloset.app.data.local.CachedWardrobeAnalysis?,
+        val settings: com.aicloset.app.domain.model.UserSettings
     )
 
     fun selectMode(mode: InsightsMode) {
@@ -182,6 +205,51 @@ class InsightsViewModel(
 
     fun selectDate(date: LocalDate) {
         localState.value = localState.value.copy(selectedDate = date)
+    }
+
+    fun logOrPlanOutfit(
+        date: LocalDate,
+        outfitName: String,
+        itemIds: List<Long>,
+        isPlanned: Boolean
+    ) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.logOrPlanOutfitForDate(
+                date = date,
+                outfitName = outfitName,
+                itemIds = itemIds,
+                isPlanned = isPlanned
+            )
+            localState.value = localState.value.copy(
+                snackbarMessage = if (isPlanned) {
+                    "Planned \"$outfitName\" for $date."
+                } else {
+                    "Logged \"$outfitName\" on $date."
+                }
+            )
+        }
+    }
+
+    fun markPlannedWorn(log: WearLogEntity) {
+        viewModelScope.launch {
+            val summary = repository.markPlannedOutfitWorn(log)
+            val laundryNote = if (summary.movedToLaundryNames.isNotEmpty()) {
+                " Laundry: ${summary.movedToLaundryNames.joinToString(", ")}."
+            } else ""
+            localState.value = localState.value.copy(
+                snackbarMessage = "Marked \"${log.outfitName}\" as worn.$laundryNote"
+            )
+        }
+    }
+
+    fun deleteWearLog(log: WearLogEntity) {
+        viewModelScope.launch {
+            repository.deleteWearLog(log)
+            localState.value = localState.value.copy(
+                snackbarMessage = "Removed \"${log.outfitName}\" from calendar."
+            )
+        }
     }
 
     fun evaluatePurchaseUri(uri: Uri) {

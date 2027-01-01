@@ -52,6 +52,17 @@ object SupportedCurrencies {
     val options: List<String> = listOf("MAD", "$", "€", "£")
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromStringOrDefault(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 data class UserSettings(
     val geminiApiKey: String = "",
     val selectedModel: String = SupportedGeminiModels.GEMINI_3_5_FLASH_LITE,
@@ -59,5 +70,10 @@ data class UserSettings(
     val latitude: Double = DefaultLocations.DEFAULT_LATITUDE,
     val longitude: Double = DefaultLocations.DEFAULT_LONGITUDE,
     val styleNotes: String = "",
-    val currencySymbol: String = "MAD"
+    val currencySymbol: String = "MAD",
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val studioPolishEnabled: Boolean = true,
+    val morningWidgetAutoRefresh: Boolean = true,
+    val morningNotificationEnabled: Boolean = false,
+    val morningRefreshHour: Int = 7
 )

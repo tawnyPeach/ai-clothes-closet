@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Checkroom
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,6 +60,9 @@ import coil.compose.AsyncImage
 import com.aicloset.app.data.local.GarmentEntity
 import com.aicloset.app.data.local.displayImagePath
 import com.aicloset.app.domain.model.CanvasItemPlacement
+import com.aicloset.app.ui.theme.LocalDarkTheme
+import com.aicloset.app.ui.theme.StudioCardDark
+import com.aicloset.app.ui.theme.StudioCardLight
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -69,6 +73,7 @@ fun LookbookCanvasDialog(
     initialPlacements: List<CanvasItemPlacement>,
     availableGarments: List<GarmentEntity>,
     onDismiss: () -> Unit,
+    onShare: (title: String, placements: List<CanvasItemPlacement>) -> Unit,
     onSave: (title: String, placements: List<CanvasItemPlacement>) -> Unit
 ) {
     val garmentsById = remember(availableGarments) { availableGarments.associateBy { it.id } }
@@ -81,6 +86,7 @@ fun LookbookCanvasDialog(
     var selectedIndex by remember { mutableIntStateOf(if (placements.isNotEmpty()) 0 else -1) }
     var showAddStrip by remember { mutableStateOf(placements.isEmpty()) }
     val density = LocalDensity.current
+    val darkTheme = LocalDarkTheme.current
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -99,6 +105,12 @@ fun LookbookCanvasDialog(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { onShare(lookTitle, placements.toList()) },
+                            enabled = placements.isNotEmpty()
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Share outfit image")
+                        }
                         IconButton(onClick = { showAddStrip = !showAddStrip }) {
                             Icon(Icons.Outlined.Add, contentDescription = "Add garment")
                         }
@@ -117,14 +129,14 @@ fun LookbookCanvasDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Interactive drag/zoom/rotate board
+                // Interactive drag/zoom/rotate studio board
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .background(if (darkTheme) StudioCardDark else StudioCardLight)
                 ) {
                     val boardW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                     val boardH = constraints.maxHeight.toFloat().coerceAtLeast(1f)

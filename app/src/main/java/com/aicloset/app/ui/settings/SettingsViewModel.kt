@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.aicloset.app.data.ai.ApiKeyTestResult
 import com.aicloset.app.data.local.StyleFeedbackEntity
 import com.aicloset.app.data.repository.ClosetRepository
+import com.aicloset.app.domain.model.AppThemeMode
 import com.aicloset.app.domain.model.DefaultLocations
 import com.aicloset.app.domain.model.GeocodingCity
 import com.aicloset.app.domain.model.LocationPreset
@@ -29,11 +30,17 @@ data class SettingsUiState(
     val longitudeText: String = DefaultLocations.DEFAULT_LONGITUDE.toString(),
     val styleNotes: String = "",
     val currencySymbol: String = "MAD",
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val studioPolishEnabled: Boolean = true,
+    val morningWidgetAutoRefresh: Boolean = true,
+    val morningNotificationEnabled: Boolean = false,
+    val morningRefreshHour: Int = 7,
     val isTestingKey: Boolean = false,
     val apiKeyTestResult: ApiKeyTestResult? = null,
     val citySearchQuery: String = "",
     val citySearchResults: List<GeocodingCity> = emptyList(),
     val isSearchingCities: Boolean = false,
+    val isLocatingGps: Boolean = false,
     val feedbackHistory: List<StyleFeedbackEntity> = emptyList(),
     val isBackingUp: Boolean = false,
     val validationError: String? = null,
@@ -69,6 +76,11 @@ class SettingsViewModel(
                 longitudeText = saved.longitude.toString(),
                 styleNotes = saved.styleNotes,
                 currencySymbol = saved.currencySymbol,
+                themeMode = saved.themeMode,
+                studioPolishEnabled = saved.studioPolishEnabled,
+                morningWidgetAutoRefresh = saved.morningWidgetAutoRefresh,
+                morningNotificationEnabled = saved.morningNotificationEnabled,
+                morningRefreshHour = saved.morningRefreshHour,
                 isLoaded = true
             )
         }
@@ -121,6 +133,29 @@ class SettingsViewModel(
         }
     }
 
+    fun useCurrentGpsLocation() {
+        if (localState.value.isLocatingGps) return
+        viewModelScope.launch {
+            localState.value = localState.value.copy(isLocatingGps = true)
+            val resolved = runCatching { repository.getCurrentGpsLocation() }.getOrNull()
+            if (resolved != null) {
+                localState.value = localState.value.copy(
+                    isLocatingGps = false,
+                    cityName = resolved.cityName,
+                    latitudeText = resolved.latitude.toString(),
+                    longitudeText = resolved.longitude.toString(),
+                    validationError = null,
+                    snackbarMessage = "Updated location to ${resolved.cityName}. Tap Save Settings to persist."
+                )
+            } else {
+                localState.value = localState.value.copy(
+                    isLocatingGps = false,
+                    snackbarMessage = "Could not get GPS location. Make sure Location is enabled or search your city."
+                )
+            }
+        }
+    }
+
     fun applyGeocodingCity(city: GeocodingCity) {
         localState.value = localState.value.copy(
             cityName = city.name,
@@ -150,6 +185,39 @@ class SettingsViewModel(
 
     fun onCurrencySelected(currency: String) {
         localState.value = localState.value.copy(currencySymbol = currency)
+    }
+
+    fun onThemeModeSelected(mode: AppThemeMode) {
+        localState.value = localState.value.copy(themeMode = mode)
+        persistPreferenceUpdate { it.copy(themeMode = mode) }
+    }
+
+    fun onStudioPolishToggled(enabled: Boolean) {
+        localState.value = localState.value.copy(studioPolishEnabled = enabled)
+        persistPreferenceUpdate { it.copy(studioPolishEnabled = enabled) }
+    }
+
+    fun onMorningAutoRefreshToggled(enabled: Boolean) {
+        localState.value = localState.value.copy(morningWidgetAutoRefresh = enabled)
+        persistPreferenceUpdate { it.copy(morningWidgetAutoRefresh = enabled) }
+    }
+
+    fun onMorningNotificationToggled(enabled: Boolean) {
+        localState.value = localState.value.copy(morningNotificationEnabled = enabled)
+        persistPreferenceUpdate { it.copy(morningNotificationEnabled = enabled) }
+    }
+
+    fun onMorningRefreshHourSelected(hour: Int) {
+        val safeHour = hour.coerceIn(5, 11)
+        localState.value = localState.value.copy(morningRefreshHour = safeHour)
+        persistPreferenceUpdate { it.copy(morningRefreshHour = safeHour) }
+    }
+
+    private fun persistPreferenceUpdate(transform: (UserSettings) -> UserSettings) {
+        viewModelScope.launch {
+            val current = repository.getCurrentSettings()
+            repository.saveSettings(transform(current))
+        }
     }
 
     fun applyLocationPreset(preset: LocationPreset) {
@@ -185,7 +253,12 @@ class SettingsViewModel(
                     latitude = lat,
                     longitude = lon,
                     styleNotes = current.styleNotes.trim(),
-                    currencySymbol = current.currencySymbol
+                    currencySymbol = current.currencySymbol,
+                    themeMode = current.themeMode,
+                    studioPolishEnabled = current.studioPolishEnabled,
+                    morningWidgetAutoRefresh = current.morningWidgetAutoRefresh,
+                    morningNotificationEnabled = current.morningNotificationEnabled,
+                    morningRefreshHour = current.morningRefreshHour.coerceIn(5, 11)
                 )
             )
             localState.value = localState.value.copy(
@@ -195,6 +268,10 @@ class SettingsViewModel(
                 snackbarMessage = "Settings saved locally on device."
             )
         }
+    }
+
+    fun showMessage(message: String) {
+        localState.value = localState.value.copy(snackbarMessage = message)
     }
 
     fun deleteFeedback(entry: StyleFeedbackEntity) {
@@ -247,6 +324,11 @@ class SettingsViewModel(
                     longitudeText = saved.longitude.toString(),
                     styleNotes = saved.styleNotes,
                     currencySymbol = saved.currencySymbol,
+                    themeMode = saved.themeMode,
+                    studioPolishEnabled = saved.studioPolishEnabled,
+                    morningWidgetAutoRefresh = saved.morningWidgetAutoRefresh,
+                    morningNotificationEnabled = saved.morningNotificationEnabled,
+                    morningRefreshHour = saved.morningRefreshHour,
                     snackbarMessage = "Restored ${summary.garmentCount} items, ${summary.savedOutfitCount} looks, ${summary.wearLogCount} logs."
                 )
             } catch (ce: CancellationException) {

@@ -1,6 +1,7 @@
 package com.aicloset.app.domain.usecase
 
 import com.aicloset.app.data.local.GarmentEntity
+import com.aicloset.app.data.local.effectiveTotalWearCount
 import com.aicloset.app.domain.model.ClosetSection
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentSeason
@@ -68,11 +69,11 @@ object ClosetAnalyticsCalculator {
         val totalValue = priced.sumOf { it.price ?: 0.0 }
 
         val costPerWearList = priced
-            .filter { it.wearCount > 0 }
+            .filter { it.effectiveTotalWearCount() > 0 }
             .map { item ->
                 CostPerWearItem(
                     garment = item,
-                    costPerWear = (item.price ?: 0.0) / item.wearCount.toDouble()
+                    costPerWear = (item.price ?: 0.0) / item.effectiveTotalWearCount().toDouble()
                 )
             }
             .sortedBy { it.costPerWear }
@@ -84,19 +85,19 @@ object ClosetAnalyticsCalculator {
         }
 
         val mostWorn = owned
-            .filter { it.wearCount > 0 }
-            .sortedByDescending { it.wearCount }
+            .filter { it.effectiveTotalWearCount() > 0 }
+            .sortedByDescending { it.effectiveTotalWearCount() }
             .take(5)
 
         val rediscoveryCutoff = nowMillis - REDISCOVERY_DAYS_MS
         val rediscovery = active
             .filter { item ->
                 val last = item.lastWornAt
-                item.wearCount == 0 || (last != null && last < rediscoveryCutoff)
+                item.effectiveTotalWearCount() == 0 || (last != null && last < rediscoveryCutoff)
             }
             .sortedWith(
                 compareBy<GarmentEntity> { it.lastWornAt ?: 0L }
-                    .thenBy { it.wearCount }
+                    .thenBy { it.effectiveTotalWearCount() }
             )
             .take(8)
 

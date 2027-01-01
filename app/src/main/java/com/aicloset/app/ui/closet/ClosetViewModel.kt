@@ -1,13 +1,17 @@
 package com.aicloset.app.ui.closet
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.aicloset.app.data.ai.MissingApiKeyException
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.aicloset.app.data.local.GarmentEntity
 import com.aicloset.app.data.local.GarmentImageProcessor
+import com.aicloset.app.data.local.effectiveTotalWearCount
 import com.aicloset.app.data.repository.ClosetRepository
+import com.aicloset.app.data.worker.BatchImportWorker
 import com.aicloset.app.domain.model.BatchImportProgress
 import com.aicloset.app.domain.model.BrushStroke
 import com.aicloset.app.domain.model.ClosetSection
@@ -16,9 +20,7 @@ import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentSeason
 import com.aicloset.app.domain.model.GarmentStatus
 import com.aicloset.app.domain.usecase.ClosetAnalyticsCalculator
-import com.aicloset.app.domain.usecase.ImportGarmentsUseCase
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 data class ClosetUiState(
     val allGarments: List<GarmentEntity> = emptyList(),
@@ -45,6 +48,9 @@ data class ClosetUiState(
     val hasApiKey: Boolean = false,
     val isRetagging: Boolean = false,
     val isSavingBrush: Boolean = false,
+    val isSavingManual: Boolean = false,
+    val isReplacingPhoto: Boolean = false,
+    val selectedGarmentIds: Set<Long> = emptySet(),
     val importProgress: BatchImportProgress = BatchImportProgress(),
     val snackbarMessage: String? = null
 ) {
@@ -53,6 +59,9 @@ data class ClosetUiState(
             selectedSeason != null ||
             selectedStatus != null ||
             searchQuery.isNotBlank()
+
+    val isSelectionMode: Boolean
+        get() = selectedGarmentIds.isNotEmpty()
 }
 
 private data class ClosetFilterState(
@@ -67,21 +76,28 @@ private data class ClosetFilterState(
 private data class ClosetBusyState(
     val isRetagging: Boolean = false,
     val isSavingBrush: Boolean = false,
+    val isSavingManual: Boolean = false,
+    val isReplacingPhoto: Boolean = false,
+    val selectedGarmentIds: Set<Long> = emptySet(),
     val importProgress: BatchImportProgress = BatchImportProgress(),
     val snackbarMessage: String? = null
 )
 
 class ClosetViewModel(
+    private val appContext: Context,
     private val repository: ClosetRepository,
-    private val importGarmentsUseCase: ImportGarmentsUseCase,
     private val imageProcessor: GarmentImageProcessor
 ) : ViewModel() {
 
     private val filters = MutableStateFlow(ClosetFilterState())
     private val busyState = MutableStateFlow(ClosetBusyState())
-    private var importJob: Job? = null
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: File? = null
+    private var lastHandledFinishedWorkId: UUID? = null
+
+    init {
+        observeBackgroundImports()
+    }
 
     val uiState: StateFlow<ClosetUiState> = combine(
         repository.garmentsFlow,
@@ -116,12 +132,15 @@ class ClosetViewModel(
 
         val sorted = when (filterState.sortOption) {
             ClosetSortOption.NEWEST -> filteredUnsorted.sortedByDescending { it.createdAt }
-            ClosetSortOption.MOST_WORN -> filteredUnsorted.sortedByDescending { it.wearCount }
-            ClosetSortOption.LEAST_WORN -> filteredUnsorted.sortedBy { it.wearCount }
+            ClosetSortOption.MOST_WORN -> filteredUnsorted.sortedByDescending { it.effectiveTotalWearCount() }
+            ClosetSortOption.LEAST_WORN -> filteredUnsorted.sortedBy { it.effectiveTotalWearCount() }
             ClosetSortOption.NAME_AZ -> filteredUnsorted.sortedBy { it.name.lowercase() }
         }
 
         val analytics = ClosetAnalyticsCalculator.calculate(garments)
+        val validSelection = busy.selectedGarmentIds.filter { id ->
+            garments.any { it.id == id }
+        }.toSet()
 
         ClosetUiState(
             allGarments = garments,
@@ -135,12 +154,18 @@ class ClosetViewModel(
             selectedCategory = filterState.category,
             selectedSeason = filterState.season,
             selectedStatus = filterState.status,
-            laundryCount = garments.count { it.status == GarmentStatus.IN_LAUNDRY.name },
+            laundryCount = garments.count {
+                ClosetSection.fromStringOrDefault(it.closetSection) == ClosetSection.ACTIVE &&
+                    it.status == GarmentStatus.IN_LAUNDRY.name
+            },
             currencySymbol = settings.currencySymbol,
             rediscoveryCandidate = analytics.rediscoveryItems.firstOrNull(),
             hasApiKey = settings.geminiApiKey.isNotBlank(),
             isRetagging = busy.isRetagging,
             isSavingBrush = busy.isSavingBrush,
+            isSavingManual = busy.isSavingManual,
+            isReplacingPhoto = busy.isReplacingPhoto,
+            selectedGarmentIds = validSelection,
             importProgress = busy.importProgress,
             snackbarMessage = busy.snackbarMessage
         )
@@ -150,11 +175,83 @@ class ClosetViewModel(
         initialValue = ClosetUiState()
     )
 
+    private fun observeBackgroundImports() {
+        viewModelScope.launch {
+            WorkManager.getInstance(appContext)
+                .getWorkInfosForUniqueWorkFlow(BatchImportWorker.UNIQUE_WORK_NAME)
+                .collect { infos ->
+                    val active = infos.firstOrNull {
+                        it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
+                    }
+                    if (active != null) {
+                        val p = active.progress
+                        val current = p.getInt(BatchImportWorker.KEY_CURRENT_INDEX, 1)
+                        val total = p.getInt(BatchImportWorker.KEY_TOTAL_COUNT, 0)
+                        val stage = p.getString(BatchImportWorker.KEY_STAGE_MESSAGE)
+                            ?: if (active.state == WorkInfo.State.ENQUEUED) {
+                                "Queued background import…"
+                            } else {
+                                "Processing items in background…"
+                            }
+                        val done = p.getInt(BatchImportWorker.KEY_COMPLETED, 0)
+                        val failed = p.getInt(BatchImportWorker.KEY_FAILED, 0)
+                        busyState.value = busyState.value.copy(
+                            importProgress = BatchImportProgress(
+                                currentIndex = current,
+                                totalCount = total,
+                                stageMessage = stage,
+                                completedCount = done,
+                                failedCount = failed,
+                                isRunning = true
+                            )
+                        )
+                    } else {
+                        val finished = infos.firstOrNull { it.state.isFinished }
+                        val prevRunning = busyState.value.importProgress.isRunning
+                        var message = busyState.value.snackbarMessage
+                        if (finished != null && finished.id != lastHandledFinishedWorkId && prevRunning) {
+                            lastHandledFinishedWorkId = finished.id
+                            message = when (finished.state) {
+                                WorkInfo.State.SUCCEEDED -> {
+                                    val imported = finished.outputData.getInt(BatchImportWorker.KEY_IMPORTED, 0)
+                                    val failed = finished.outputData.getInt(BatchImportWorker.KEY_FAILED, 0)
+                                    val err = finished.outputData.getString(BatchImportWorker.KEY_LAST_ERROR).orEmpty()
+                                    when {
+                                        imported > 0 && failed == 0 ->
+                                            "Added $imported garment${if (imported == 1) "" else "s"} to your closet."
+                                        imported > 0 && failed > 0 ->
+                                            "Added $imported, failed $failed: $err"
+                                        failed > 0 ->
+                                            "Import failed: $err"
+                                        else -> "Import complete."
+                                    }
+                                }
+                                WorkInfo.State.CANCELLED -> "Background import cancelled."
+                                WorkInfo.State.FAILED ->
+                                    finished.outputData.getString(BatchImportWorker.KEY_LAST_ERROR)
+                                        ?: "Background import failed."
+                                else -> message
+                            }
+                        }
+                        busyState.value = busyState.value.copy(
+                            importProgress = BatchImportProgress(isRunning = false),
+                            snackbarMessage = message
+                        )
+                    }
+                }
+        }
+    }
+
     fun prepareCameraCapture(): Uri {
         pendingCameraFile?.delete()
         val (uri, file) = imageProcessor.createTempCameraCaptureUri()
         pendingCameraUri = uri
         pendingCameraFile = file
+        return uri
+    }
+
+    fun prepareEphemeralCameraUri(): Uri {
+        val (uri, _) = imageProcessor.createTempCameraCaptureUri()
         return uri
     }
 
@@ -172,6 +269,7 @@ class ClosetViewModel(
 
     fun selectSection(section: ClosetSection) {
         filters.value = filters.value.copy(section = section)
+        busyState.value = busyState.value.copy(selectedGarmentIds = emptySet())
     }
 
     fun onSearchQueryChanged(query: String) {
@@ -209,51 +307,175 @@ class ClosetViewModel(
         )
     }
 
+    // Multi-select bulk actions
+    fun toggleSelection(garmentId: Long) {
+        val current = busyState.value.selectedGarmentIds
+        val updated = if (garmentId in current) current - garmentId else current + garmentId
+        busyState.value = busyState.value.copy(selectedGarmentIds = updated)
+    }
+
+    fun selectAllVisible() {
+        val visibleIds = uiState.value.filteredGarments.map { it.id }.toSet()
+        busyState.value = busyState.value.copy(selectedGarmentIds = visibleIds)
+    }
+
+    fun clearSelection() {
+        busyState.value = busyState.value.copy(selectedGarmentIds = emptySet())
+    }
+
+    fun bulkMoveToSection(section: ClosetSection) {
+        val ids = busyState.value.selectedGarmentIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.bulkMoveSection(ids, section)
+            busyState.value = busyState.value.copy(
+                selectedGarmentIds = emptySet(),
+                snackbarMessage = "Moved $count item${if (count == 1) "" else "s"} to ${section.displayName}."
+            )
+        }
+    }
+
+    fun bulkSetStatus(status: GarmentStatus) {
+        val ids = busyState.value.selectedGarmentIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.bulkUpdateStatus(ids, status)
+            busyState.value = busyState.value.copy(
+                selectedGarmentIds = emptySet(),
+                snackbarMessage = "Marked $count item${if (count == 1) "" else "s"} as ${status.displayName}."
+            )
+        }
+    }
+
+    fun bulkDeleteSelected() {
+        val ids = busyState.value.selectedGarmentIds
+        if (ids.isEmpty()) return
+        val targets = uiState.value.allGarments.filter { it.id in ids }
+        viewModelScope.launch {
+            val count = repository.bulkDeleteGarments(targets)
+            busyState.value = busyState.value.copy(
+                selectedGarmentIds = emptySet(),
+                snackbarMessage = "Deleted $count garment${if (count == 1) "" else "s"}."
+            )
+        }
+    }
+
     fun importImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        if (importJob?.isActive == true) {
-            busyState.value = busyState.value.copy(snackbarMessage = "An import is already in progress.")
-            return
-        }
-
-        importJob = viewModelScope.launch {
+        viewModelScope.launch {
             try {
+                val settings = repository.getCurrentSettings()
+                if (settings.geminiApiKey.isBlank()) {
+                    busyState.value = busyState.value.copy(
+                        snackbarMessage = "Add your Gemini API key in Settings, or use \"Add Manually (Offline)\"."
+                    )
+                    return@launch
+                }
                 busyState.value = busyState.value.copy(
                     importProgress = BatchImportProgress(
                         currentIndex = 1,
                         totalCount = uris.size,
-                        stageMessage = "Preparing ${uris.size} item${if (uris.size == 1) "" else "s"}…",
+                        stageMessage = "Staging ${uris.size} photo${if (uris.size == 1) "" else "s"} for background import…",
                         isRunning = true
                     )
                 )
-                val result = importGarmentsUseCase(uris) { progress ->
-                    busyState.value = busyState.value.copy(importProgress = progress)
-                }
-                val msg = when {
-                    result.importedCount > 0 && result.failedCount == 0 ->
-                        "Added ${result.importedCount} garment${if (result.importedCount == 1) "" else "s"} to your closet."
-                    result.importedCount > 0 && result.failedCount > 0 ->
-                        "Added ${result.importedCount}, failed ${result.failedCount}: ${result.lastErrorMessage.orEmpty()}"
-                    result.failedCount > 0 ->
-                        "Import failed: ${result.lastErrorMessage ?: "Unknown error"}"
-                    else -> null
-                }
-                busyState.value = busyState.value.copy(snackbarMessage = msg)
-            } catch (ce: CancellationException) {
-                busyState.value = busyState.value.copy(importProgress = BatchImportProgress(isRunning = false))
-                throw ce
-            } catch (missing: MissingApiKeyException) {
+                val stagedCount = repository.enqueueBackgroundBatchImport(uris)
                 busyState.value = busyState.value.copy(
-                    importProgress = BatchImportProgress(isRunning = false),
-                    snackbarMessage = missing.message
+                    snackbarMessage = "Started background import for $stagedCount photo${if (stagedCount == 1) "" else "s"}."
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (error: Throwable) {
                 busyState.value = busyState.value.copy(
                     importProgress = BatchImportProgress(isRunning = false),
-                    snackbarMessage = error.message ?: "Unable to import images."
+                    snackbarMessage = error.message ?: "Unable to stage images for import."
                 )
             }
         }
+    }
+
+    fun cancelBackgroundImport() {
+        repository.cancelBackgroundBatchImport()
+    }
+
+    fun saveManualGarment(garment: GarmentEntity, photoUri: Uri?, onDone: () -> Unit) {
+        if (busyState.value.isSavingManual) return
+        viewModelScope.launch {
+            busyState.value = busyState.value.copy(isSavingManual = true)
+            try {
+                val saved = repository.saveManualGarment(garment, photoUri)
+                busyState.value = busyState.value.copy(
+                    isSavingManual = false,
+                    snackbarMessage = "Saved \"${saved.name}\" offline."
+                )
+                onDone()
+            } catch (ce: CancellationException) {
+                busyState.value = busyState.value.copy(isSavingManual = false)
+                throw ce
+            } catch (error: Throwable) {
+                busyState.value = busyState.value.copy(
+                    isSavingManual = false,
+                    snackbarMessage = error.message ?: "Could not save garment offline."
+                )
+            }
+        }
+    }
+
+    fun replaceGarmentPhoto(
+        garment: GarmentEntity,
+        photoUri: Uri,
+        onUpdated: (GarmentEntity) -> Unit
+    ) {
+        if (busyState.value.isReplacingPhoto) return
+        viewModelScope.launch {
+            busyState.value = busyState.value.copy(isReplacingPhoto = true)
+            try {
+                val updated = repository.replaceGarmentPhoto(garment, photoUri)
+                busyState.value = busyState.value.copy(
+                    isReplacingPhoto = false,
+                    snackbarMessage = "Updated studio cutout for \"${updated.name}\"."
+                )
+                onUpdated(updated)
+            } catch (ce: CancellationException) {
+                busyState.value = busyState.value.copy(isReplacingPhoto = false)
+                throw ce
+            } catch (error: Throwable) {
+                busyState.value = busyState.value.copy(
+                    isReplacingPhoto = false,
+                    snackbarMessage = error.message ?: "Unable to update photo."
+                )
+            }
+        }
+    }
+
+    fun resetCutoutFromOriginal(
+        garment: GarmentEntity,
+        onUpdated: (GarmentEntity) -> Unit
+    ) {
+        if (busyState.value.isSavingBrush) return
+        viewModelScope.launch {
+            busyState.value = busyState.value.copy(isSavingBrush = true)
+            try {
+                val updated = repository.resetCutoutFromOriginal(garment)
+                busyState.value = busyState.value.copy(
+                    isSavingBrush = false,
+                    snackbarMessage = "Re-aligned cutout to match original photo."
+                )
+                onUpdated(updated)
+            } catch (ce: CancellationException) {
+                busyState.value = busyState.value.copy(isSavingBrush = false)
+                throw ce
+            } catch (error: Throwable) {
+                busyState.value = busyState.value.copy(
+                    isSavingBrush = false,
+                    snackbarMessage = error.message ?: "Unable to re-align cutout."
+                )
+            }
+        }
+    }
+
+    fun showMessage(message: String) {
+        busyState.value = busyState.value.copy(snackbarMessage = message)
     }
 
     fun didLaundry() {
@@ -261,9 +483,9 @@ class ClosetViewModel(
             val resetCount = repository.didLaundry()
             busyState.value = busyState.value.copy(
                 snackbarMessage = if (resetCount > 0) {
-                    "Marked $resetCount laundry item${if (resetCount == 1) "" else "s"} as clean and reset wear counts."
+                    "Marked $resetCount laundry item${if (resetCount == 1) "" else "s"} as clean. Lifetime stats preserved!"
                 } else {
-                    "Nothing in laundry right now."
+                    "Nothing in active laundry right now."
                 }
             )
         }
@@ -331,9 +553,9 @@ class ClosetViewModel(
             val summary = repository.logWearForGarment(garment.id)
             busyState.value = busyState.value.copy(
                 snackbarMessage = if (summary.movedToLaundryNames.isNotEmpty()) {
-                    "Logged wear — \"${garment.name}\" moved to laundry."
+                    "Logged wear on calendar — \"${garment.name}\" moved to laundry."
                 } else {
-                    "Logged wear for \"${garment.name}\"."
+                    "Logged wear on calendar for \"${garment.name}\"."
                 }
             )
         }
@@ -351,13 +573,13 @@ class ClosetViewModel(
     }
 
     class Factory(
+        private val appContext: Context,
         private val repository: ClosetRepository,
-        private val importGarmentsUseCase: ImportGarmentsUseCase,
         private val imageProcessor: GarmentImageProcessor
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ClosetViewModel(repository, importGarmentsUseCase, imageProcessor) as T
+            return ClosetViewModel(appContext, repository, imageProcessor) as T
         }
     }
 }

@@ -9,17 +9,23 @@ import com.aicloset.app.data.ai.WearHistoryPromptItem
 import com.aicloset.app.data.local.BackupSummary
 import com.aicloset.app.data.local.CachedWardrobeAnalysis
 import com.aicloset.app.data.local.ClosetBackupManager
+import com.aicloset.app.data.local.DeviceLocationHelper
 import com.aicloset.app.data.local.GarmentDao
 import com.aicloset.app.data.local.GarmentEntity
 import com.aicloset.app.data.local.GarmentImageProcessor
 import com.aicloset.app.data.local.OutfitHistoryDao
+import com.aicloset.app.data.local.OutfitShareRenderer
+import com.aicloset.app.data.local.ResolvedDeviceLocation
 import com.aicloset.app.data.local.SavedOutfitEntity
 import com.aicloset.app.data.local.SettingsDataStore
 import com.aicloset.app.data.local.StyleFeedbackEntity
 import com.aicloset.app.data.local.WearLogEntity
 import com.aicloset.app.data.local.displayImagePath
 import com.aicloset.app.data.remote.WeatherService
+import com.aicloset.app.data.worker.BatchImportWorker
+import com.aicloset.app.data.worker.MorningWidgetScheduler
 import com.aicloset.app.domain.model.BrushStroke
+import com.aicloset.app.domain.model.CanvasItemPlacement
 import com.aicloset.app.domain.model.ClosetSection
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentStatus
@@ -64,12 +70,67 @@ class ClosetRepository(
 
     suspend fun saveSettings(settings: UserSettings) {
         settingsDataStore.saveSettings(settings)
+        MorningWidgetScheduler.syncSchedule(appContext, settings)
     }
+
+    suspend fun getCurrentGpsLocation(): ResolvedDeviceLocation? =
+        DeviceLocationHelper.getCurrentCityLocation(appContext)
 
     suspend fun testApiKey(apiKey: String, model: String): ApiKeyTestResult =
         geminiStylistService.testApiKey(apiKey, model)
 
     suspend fun insertGarment(garment: GarmentEntity): Long = garmentDao.insert(garment)
+
+    suspend fun saveManualGarment(
+        garment: GarmentEntity,
+        photoUri: Uri?
+    ): GarmentEntity {
+        val settings = settingsDataStore.getCurrentSettings()
+        val processed = photoUri?.let {
+            imageProcessor.processGarmentUri(it, applyStudioPolish = settings.studioPolishEnabled)
+        }
+        val toInsert = garment.copy(
+            imagePath = processed?.cutoutPath.orEmpty(),
+            originalImagePath = processed?.originalPath.orEmpty(),
+            wearCount = 0,
+            totalWearCount = 0,
+            createdAt = System.currentTimeMillis()
+        )
+        val id = garmentDao.insert(toInsert)
+        return toInsert.copy(id = id)
+    }
+
+    suspend fun replaceGarmentPhoto(
+        garment: GarmentEntity,
+        photoUri: Uri
+    ): GarmentEntity {
+        val settings = settingsDataStore.getCurrentSettings()
+        val processed = imageProcessor.processGarmentUri(
+            uri = photoUri,
+            applyStudioPolish = settings.studioPolishEnabled
+        )
+        val updated = garment.copy(
+            imagePath = processed.cutoutPath,
+            originalImagePath = processed.originalPath,
+            useOriginalImage = false
+        )
+        garmentDao.update(updated)
+        imageProcessor.deleteGarmentFiles(garment.imagePath, garment.originalImagePath)
+        return updated
+    }
+
+    suspend fun resetCutoutFromOriginal(garment: GarmentEntity): GarmentEntity {
+        val newCutoutPath = imageProcessor.resetCutoutFromOriginal(
+            originalPath = garment.originalImagePath,
+            existingCutoutPath = garment.imagePath
+        )
+        val updated = garment.copy(
+            imagePath = newCutoutPath,
+            useOriginalImage = false
+        )
+        garmentDao.update(updated)
+        return updated
+    }
 
     suspend fun updateGarment(garment: GarmentEntity) {
         garmentDao.update(garment)
@@ -78,6 +139,44 @@ class ClosetRepository(
     suspend fun deleteGarment(garment: GarmentEntity) {
         garmentDao.delete(garment)
         imageProcessor.deleteGarmentFiles(garment.imagePath, garment.originalImagePath)
+    }
+
+    suspend fun bulkMoveSection(ids: List<Long>, section: ClosetSection): Int {
+        if (ids.isEmpty()) return 0
+        return garmentDao.updateSectionForIds(ids, section.name)
+    }
+
+    suspend fun bulkUpdateStatus(ids: List<Long>, status: GarmentStatus): Int {
+        if (ids.isEmpty()) return 0
+        return garmentDao.updateStatusForIds(ids, status.name)
+    }
+
+    suspend fun bulkDeleteGarments(garments: List<GarmentEntity>): Int {
+        if (garments.isEmpty()) return 0
+        val count = garmentDao.deleteByIds(garments.map { it.id })
+        for (item in garments) {
+            imageProcessor.deleteGarmentFiles(item.imagePath, item.originalImagePath)
+        }
+        return count
+    }
+
+    suspend fun enqueueBackgroundBatchImport(uris: List<Uri>): Int {
+        if (uris.isEmpty()) return 0
+        val stagedFiles = mutableListOf<java.io.File>()
+        try {
+            for (uri in uris) {
+                stagedFiles.add(imageProcessor.stageUriForBackgroundImport(uri))
+            }
+            BatchImportWorker.enqueue(appContext, stagedFiles.map { it.absolutePath })
+            return stagedFiles.size
+        } catch (error: Throwable) {
+            imageProcessor.cleanupStagedImportFiles(stagedFiles)
+            throw error
+        }
+    }
+
+    fun cancelBackgroundBatchImport() {
+        BatchImportWorker.cancel(appContext)
     }
 
     suspend fun retagGarment(garment: GarmentEntity): GarmentEntity {
@@ -124,8 +223,86 @@ class ClosetRepository(
 
     suspend fun didLaundry(): Int = garmentDao.resetAllLaundry()
 
-    suspend fun logWearForGarment(garmentId: Long): WearUpdateSummary =
-        garmentDao.logWearForItems(listOf(garmentId), System.currentTimeMillis())
+    suspend fun logWearForGarment(garmentId: Long): WearUpdateSummary {
+        val now = System.currentTimeMillis()
+        val garment = garmentDao.getById(garmentId)
+        val summary = garmentDao.logWearForItems(listOf(garmentId), now)
+        if (summary.updatedCount > 0 && garment != null) {
+            outfitHistoryDao.insertWearLog(
+                WearLogEntity(
+                    dateEpochDay = LocalDate.now().toEpochDay(),
+                    outfitName = garment.name,
+                    itemIds = listOf(garment.id),
+                    weatherSummary = "Single item worn",
+                    loggedAt = now,
+                    isPlanned = false
+                )
+            )
+        }
+        return summary
+    }
+
+    suspend fun logOrPlanOutfitForDate(
+        date: LocalDate,
+        outfitName: String,
+        itemIds: List<Long>,
+        isPlanned: Boolean,
+        weatherSummary: String? = null
+    ): WearUpdateSummary? {
+        val cleanIds = itemIds.distinct()
+        if (cleanIds.isEmpty()) return null
+        val logTimestamp = date.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val cleanName = outfitName.trim().ifBlank { if (isPlanned) "Planned Look" else "Logged Outfit" }
+        val summary = if (!isPlanned) {
+            garmentDao.logWearForItems(cleanIds, logTimestamp)
+        } else null
+        outfitHistoryDao.insertWearLog(
+            WearLogEntity(
+                dateEpochDay = date.toEpochDay(),
+                outfitName = cleanName,
+                itemIds = cleanIds,
+                weatherSummary = weatherSummary ?: if (isPlanned) "Planned" else null,
+                loggedAt = if (isPlanned) System.currentTimeMillis() else logTimestamp,
+                isPlanned = isPlanned
+            )
+        )
+        return summary
+    }
+
+    suspend fun markPlannedOutfitWorn(log: WearLogEntity): WearUpdateSummary {
+        val now = System.currentTimeMillis()
+        val summary = garmentDao.logWearForItems(log.itemIds.distinct(), now)
+        outfitHistoryDao.updateWearLog(
+            log.copy(
+                isPlanned = false,
+                weatherSummary = if (log.weatherSummary == "Planned") null else log.weatherSummary,
+                loggedAt = now
+            )
+        )
+        if (log.dateEpochDay == LocalDate.now().toEpochDay() && summary.updatedCount > 0) {
+            val garments = garmentDao.getByIds(log.itemIds.distinct())
+            val currentSettings = settingsDataStore.getCurrentSettings()
+            settingsDataStore.saveWidgetOutfitSnapshot(
+                WidgetOutfitSnapshot(
+                    dateEpochDay = log.dateEpochDay,
+                    locationLabel = currentSettings.cityName,
+                    weatherLine = log.weatherSummary ?: "Logged outfit",
+                    outfitName = log.outfitName,
+                    itemIds = log.itemIds.distinct(),
+                    itemNames = garments.take(3).map { it.name },
+                    primaryImagePath = garments.firstOrNull()?.displayImagePath(),
+                    imagePaths = garments.take(3).map { it.displayImagePath() },
+                    isWornToday = true
+                )
+            )
+            MorningOutfitWidget.refreshAll(appContext)
+        }
+        return summary
+    }
+
+    suspend fun deleteWearLog(log: WearLogEntity) {
+        outfitHistoryDao.deleteWearLog(log)
+    }
 
     suspend fun wearOutfit(
         outfitName: String,
@@ -143,7 +320,8 @@ class ClosetRepository(
                     outfitName = outfitName.ifBlank { "Styled Outfit" },
                     itemIds = cleanIds,
                     weatherSummary = weatherSummary,
-                    loggedAt = now
+                    loggedAt = now,
+                    isPlanned = false
                 )
             )
             val garments = garmentDao.getByIds(cleanIds)
@@ -157,6 +335,7 @@ class ClosetRepository(
                     itemIds = cleanIds,
                     itemNames = garments.take(3).map { it.name },
                     primaryImagePath = garments.firstOrNull()?.displayImagePath(),
+                    imagePaths = garments.take(3).map { it.displayImagePath() },
                     isWornToday = true
                 )
             )
@@ -164,6 +343,19 @@ class ClosetRepository(
         }
         return summary
     }
+
+    suspend fun renderShareableOutfitCard(
+        title: String,
+        subtitle: String?,
+        garments: List<GarmentEntity>,
+        placements: List<CanvasItemPlacement> = emptyList()
+    ): Uri = OutfitShareRenderer.renderOutfitCard(
+        context = appContext,
+        title = title,
+        subtitle = subtitle,
+        garments = garments,
+        placements = placements
+    )
 
     suspend fun saveOutfit(outfit: SavedOutfitEntity): Long =
         outfitHistoryDao.insertSavedOutfit(outfit)
@@ -278,6 +470,7 @@ class ClosetRepository(
                     itemIds = top.itemIds,
                     itemNames = top.garments.take(3).map { it.name },
                     primaryImagePath = top.garments.firstOrNull()?.displayImagePath(),
+                    imagePaths = top.garments.take(3).map { it.displayImagePath() },
                     isWornToday = false
                 )
             )
@@ -413,7 +606,10 @@ class ClosetRepository(
         onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
     ): PurchaseEvaluationResolved {
         val settings = settingsDataStore.getCurrentSettings()
-        val processed = imageProcessor.processGarmentUri(uri)
+        val processed = imageProcessor.processGarmentUri(
+            uri = uri,
+            applyStudioPolish = settings.studioPolishEnabled
+        )
         try {
             val allGarments = garmentDao.getAllSnapshot()
             val ownedGarments = allGarments.filter {
@@ -455,7 +651,11 @@ class ClosetRepository(
         detectedItem: GarmentTagResult,
         targetSection: ClosetSection
     ): GarmentEntity {
-        val processed = imageProcessor.processGarmentUri(uri)
+        val settings = settingsDataStore.getCurrentSettings()
+        val processed = imageProcessor.processGarmentUri(
+            uri = uri,
+            applyStudioPolish = settings.studioPolishEnabled
+        )
         val normalized = detectedItem.normalized()
         val entity = GarmentEntity(
             imagePath = processed.cutoutPath,
@@ -471,6 +671,7 @@ class ClosetRepository(
             fit = normalized.fit,
             status = GarmentStatus.CLEAN.name,
             wearCount = 0,
+            totalWearCount = 0,
             maxWearsBeforeWash = GarmentCategory.defaultMaxWears(normalized.category),
             closetSection = targetSection.name
         )
@@ -506,6 +707,7 @@ class ClosetRepository(
 
     suspend fun restoreBackup(sourceUri: Uri): BackupSummary {
         val summary = backupManager.restoreFromUri(sourceUri)
+        MorningWidgetScheduler.syncSchedule(appContext, settingsDataStore.getCurrentSettings())
         MorningOutfitWidget.refreshAll(appContext)
         return summary
     }

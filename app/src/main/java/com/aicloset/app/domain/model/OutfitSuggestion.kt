@@ -50,8 +50,15 @@ data class WidgetOutfitSnapshot(
     val itemIds: List<Long>,
     val itemNames: List<String>,
     val primaryImagePath: String? = null,
+    val imagePaths: List<String> = emptyList(),
     val isWornToday: Boolean = false
-)
+) {
+    fun resolvedImagePaths(): List<String> =
+        imagePaths
+            .filter { it.isNotBlank() }
+            .ifEmpty { listOfNotNull(primaryImagePath?.takeIf { it.isNotBlank() }) }
+            .take(3)
+}
 
 enum class BrushMode {
     ERASE,

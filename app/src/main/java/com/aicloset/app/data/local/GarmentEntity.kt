@@ -32,8 +32,12 @@ data class GarmentEntity(
     val closetSection: String = ClosetSection.ACTIVE.name,
     val capsuleTag: String? = null,
     val brand: String? = null,
-    val price: Double? = null
+    val price: Double? = null,
+    @ColumnInfo(defaultValue = "0")
+    val totalWearCount: Int = 0
 )
 
 fun GarmentEntity.displayImagePath(): String =
     if (useOriginalImage && originalImagePath.isNotBlank()) originalImagePath else imagePath
+
+fun GarmentEntity.effectiveTotalWearCount(): Int = maxOf(totalWearCount, wearCount)

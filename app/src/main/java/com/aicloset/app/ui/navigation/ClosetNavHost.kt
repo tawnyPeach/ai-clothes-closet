@@ -53,18 +53,21 @@ enum class BottomNavDestination(
 fun ClosetNavHost(
     appContainer: AppContainer,
     sharedImageUriFlow: StateFlow<Uri?> = MutableStateFlow(null),
-    onConsumeSharedUri: () -> Unit = {}
+    onConsumeSharedUri: () -> Unit = {},
+    sharedMultipleUrisFlow: StateFlow<List<Uri>> = MutableStateFlow(emptyList()),
+    onConsumeSharedMultipleUris: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val sharedImageUri by sharedImageUriFlow.collectAsStateWithLifecycle()
+    val sharedMultipleUris by sharedMultipleUrisFlow.collectAsStateWithLifecycle()
 
     // Activity-scoped ViewModels allow cross-tab coordination (e.g. Style Around This -> Stylist, Share -> PurchaseCheckSheet)
     val closetVm: ClosetViewModel = viewModel(
         factory = ClosetViewModel.Factory(
+            appContext = appContainer.appContext,
             repository = appContainer.closetRepository,
-            importGarmentsUseCase = appContainer.importGarmentsUseCase,
             imageProcessor = appContainer.imageProcessor
         )
     )
@@ -94,6 +97,14 @@ fun ClosetNavHost(
     LaunchedEffect(sharedImageUri) {
         if (sharedImageUri != null) {
             insightsVm.clearPurchaseState()
+        }
+    }
+
+    LaunchedEffect(sharedMultipleUris) {
+        if (sharedMultipleUris.isNotEmpty()) {
+            closetVm.importImages(sharedMultipleUris)
+            onConsumeSharedMultipleUris()
+            navigateToTab(BottomNavDestination.CLOSET)
         }
     }
 

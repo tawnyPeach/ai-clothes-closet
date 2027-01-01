@@ -11,7 +11,7 @@ import com.aicloset.app.data.repository.ClosetRepository
 import com.aicloset.app.domain.usecase.ImportGarmentsUseCase
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val database: ClosetDatabase by lazy {
         ClosetDatabase.getInstance(appContext)

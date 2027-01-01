@@ -60,16 +60,15 @@ class WeatherService(
     }
 
     suspend fun searchCities(query: String): List<GeocodingCity> = withContext(Dispatchers.IO) {
-        val clean = query.trim()
-        if (clean.length < 2) return@withContext emptyList()
-        val rawJson = httpClient.get(OPEN_METEO_GEOCODING_URL) {
-            parameter("name", clean)
-            parameter("count", 6)
-            parameter("language", "en")
-            parameter("format", "json")
-        }.bodyAsText()
-
-        parseGeocodingResponse(rawJson)
+        searchCitiesWithFallback(query) { lang ->
+            val rawJson = httpClient.get(OPEN_METEO_GEOCODING_URL) {
+                parameter("name", query.trim())
+                parameter("count", 6)
+                if (lang != null) parameter("language", lang)
+                parameter("format", "json")
+            }.bodyAsText()
+            parseGeocodingResponse(rawJson)
+        }
     }
 
     override fun close() {
@@ -171,6 +170,20 @@ class WeatherService(
                 locationLabel = locationLabel.ifBlank { "Destination" },
                 days = days
             )
+        }
+
+        internal suspend fun searchCitiesWithFallback(
+            query: String,
+            fetcher: suspend (language: String?) -> List<GeocodingCity>
+        ): List<GeocodingCity> {
+            val clean = query.trim()
+            if (clean.length < 2) return emptyList()
+            val languages = listOf("en", null, "fr")
+            for (lang in languages) {
+                val results = fetcher(lang)
+                if (results.isNotEmpty()) return results
+            }
+            return emptyList()
         }
     }
 }

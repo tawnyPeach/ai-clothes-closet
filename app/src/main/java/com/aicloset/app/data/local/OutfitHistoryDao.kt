@@ -36,17 +36,26 @@ interface OutfitHistoryDao {
     @Query("SELECT * FROM wear_logs ORDER BY loggedAt DESC")
     fun observeWearLogs(): Flow<List<WearLogEntity>>
 
-    @Query("SELECT * FROM wear_logs ORDER BY loggedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM wear_logs WHERE isPlanned = 0 ORDER BY loggedAt DESC LIMIT :limit")
     suspend fun getRecentWearLogs(limit: Int = 6): List<WearLogEntity>
 
     @Query("SELECT * FROM wear_logs ORDER BY loggedAt DESC")
     suspend fun getAllWearLogsSnapshot(): List<WearLogEntity>
+
+    @Query("SELECT * FROM wear_logs WHERE dateEpochDay = :epochDay AND isPlanned = 1 ORDER BY loggedAt DESC LIMIT 1")
+    suspend fun getPlannedForDay(epochDay: Long): WearLogEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWearLog(log: WearLogEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWearLogs(logs: List<WearLogEntity>)
+
+    @Update
+    suspend fun updateWearLog(log: WearLogEntity)
+
+    @Delete
+    suspend fun deleteWearLog(log: WearLogEntity)
 
     @Query("DELETE FROM wear_logs")
     suspend fun deleteAllWearLogs()

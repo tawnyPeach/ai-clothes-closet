@@ -1,5 +1,9 @@
 package com.aicloset.app.ui.closet
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Refresh
@@ -51,11 +57,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.aicloset.app.data.local.GarmentEntity
+import com.aicloset.app.data.local.GarmentImageProcessor
+import com.aicloset.app.data.local.effectiveTotalWearCount
 import com.aicloset.app.domain.model.ClosetSection
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentFit
@@ -72,15 +80,20 @@ fun GarmentEditSheet(
     garment: GarmentEntity,
     currencySymbol: String,
     isRetagging: Boolean,
+    isReplacingPhoto: Boolean,
+    onPrepareCameraUri: () -> Uri,
     onDismiss: () -> Unit,
     onSave: (GarmentEntity) -> Unit,
     onLogWear: (GarmentEntity) -> Unit,
     onDelete: (GarmentEntity) -> Unit,
     onRetagWithAi: (GarmentEntity) -> Unit,
+    onReplacePhoto: (GarmentEntity, Uri) -> Unit,
+    onCopyStudioPrompt: (String) -> Unit,
     onOpenBrush: (GarmentEntity) -> Unit,
     onStyleAroundThis: (GarmentEntity) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboardManager = LocalClipboardManager.current
 
     var name by remember(garment.id, garment.name) { mutableStateOf(garment.name) }
     var category by remember(garment.id, garment.category) { mutableStateOf(GarmentCategory.fromStringOrDefault(garment.category)) }
@@ -112,10 +125,27 @@ fun GarmentEditSheet(
     var formalityExpanded by remember { mutableStateOf(false) }
     var fitExpanded by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showPhotoSourceDialog by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val pickReplaceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onReplacePhoto(garment, uri)
+    }
+
+    val takeReplaceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) onReplacePhoto(garment, uri)
+    }
 
     val hasCutoutFile = garment.imagePath.isNotBlank() && File(garment.imagePath).exists()
     val hasOriginalFile = garment.originalImagePath.isNotBlank() && File(garment.originalImagePath).exists()
     val previewPath = if (useOriginalImage && hasOriginalFile) garment.originalImagePath else garment.imagePath
+    val totalWears = garment.effectiveTotalWearCount()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -136,30 +166,19 @@ fun GarmentEditSheet(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(104.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
+                StudioGarmentStage(
+                    imagePath = previewPath,
+                    contentDescription = garment.name,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = 6.dp,
+                    modifier = Modifier.size(104.dp)
                 ) {
-                    if (previewPath.isNotBlank() && File(previewPath).exists()) {
-                        AsyncImage(
-                            model = File(previewPath),
-                            contentDescription = garment.name,
-                            modifier = Modifier
-                                .size(96.dp)
-                                .padding(6.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Checkroom,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Checkroom,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(36.dp)
+                    )
                 }
 
                 Column(
@@ -199,13 +218,13 @@ fun GarmentEditSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Wears: ${garment.wearCount} / ${garment.maxWearsBeforeWash} before wash",
+                        text = "Since wash: ${garment.wearCount}/${garment.maxWearsBeforeWash} · Total: $totalWears",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     val parsedPrice = priceText.replace(",", ".").toDoubleOrNull()
-                    if (parsedPrice != null && parsedPrice > 0 && garment.wearCount > 0) {
-                        val cpw = parsedPrice / garment.wearCount.toDouble()
+                    if (parsedPrice != null && parsedPrice > 0 && totalWears > 0) {
+                        val cpw = parsedPrice / totalWears.toDouble()
                         Text(
                             text = "Cost/wear: ${String.format(Locale.US, "%.2f", cpw)} $currencySymbol",
                             style = MaterialTheme.typography.labelMedium,
@@ -215,12 +234,12 @@ fun GarmentEditSheet(
                 }
             }
 
-            // Cutout vs Original toggle + Touch-up Brush
-            if (hasCutoutFile || hasOriginalFile) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            // Cutout vs Original toggle + Touch-up Brush + Attach/Replace Photo + Copy Studio Prompt
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasCutoutFile || hasOriginalFile) {
                     FilterChip(
                         selected = !useOriginalImage,
                         onClick = { useOriginalImage = false },
@@ -232,16 +251,63 @@ fun GarmentEditSheet(
                         enabled = hasOriginalFile,
                         label = { Text("Original") }
                     )
-                    if (hasCutoutFile) {
-                        OutlinedButton(
-                            onClick = { onOpenBrush(garment) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Touch Up")
-                        }
+                }
+                if (hasCutoutFile) {
+                    OutlinedButton(
+                        onClick = { onOpenBrush(garment) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Touch Up")
                     }
+                }
+                OutlinedButton(
+                    onClick = { showPhotoSourceDialog = true },
+                    enabled = !isReplacingPhoto,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    if (isReplacingPhoto) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Updating…")
+                    } else {
+                        Icon(Icons.Outlined.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (hasCutoutFile || hasOriginalFile) "Replace Photo" else "Attach Photo")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val prompt = GarmentImageProcessor.buildStudioPromptForGarment(
+                            garment.copy(
+                                name = name,
+                                subcategory = subcategory,
+                                primaryColor = primaryColor,
+                                secondaryColor = secondaryColor.ifBlank { null },
+                                material = material,
+                                fit = fit.name
+                            )
+                        )
+                        clipboardManager.setText(AnnotatedString(prompt))
+                        onCopyStudioPrompt("Copied studio photo prompt! Paste it in Gemini or Antigravity.")
+                    },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Studio Prompt")
+                }
+            }
+
+            if (section == ClosetSection.WISHLIST && (hasCutoutFile || hasOriginalFile)) {
+                FilledTonalButton(
+                    onClick = { section = ClosetSection.ACTIVE },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Checkroom, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bought It — Move to Active Closet")
                 }
             }
 
@@ -645,6 +711,40 @@ fun GarmentEditSheet(
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showPhotoSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showPhotoSourceDialog = false },
+            title = { Text(if (hasCutoutFile || hasOriginalFile) "Replace photo" else "Attach photo") },
+            text = {
+                Text("Choose a new photo. On-device ML Kit cuts out the background and applies studio lighting polish.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPhotoSourceDialog = false
+                        pickReplaceLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                ) {
+                    Text("Gallery")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPhotoSourceDialog = false
+                        val uri = onPrepareCameraUri()
+                        pendingCameraUri = uri
+                        takeReplaceLauncher.launch(uri)
+                    }
+                ) {
+                    Text("Camera")
                 }
             }
         )

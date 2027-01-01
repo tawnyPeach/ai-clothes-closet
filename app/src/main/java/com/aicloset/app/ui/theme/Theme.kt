@@ -5,8 +5,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.aicloset.app.domain.model.GarmentStatus
+
+val LocalDarkTheme = staticCompositionLocalOf { false }
+val LocalStudioPolish = staticCompositionLocalOf { true }
 
 private val LightColorScheme = lightColorScheme(
     primary = SagePrimaryLight,
@@ -59,20 +64,26 @@ private val DarkColorScheme = darkColorScheme(
 @Composable
 fun AiClosetTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    studioPolishEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = ClosetTypography,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalDarkTheme provides darkTheme,
+        LocalStudioPolish provides studioPolishEnabled
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = ClosetTypography,
+            content = content
+        )
+    }
 }
 
 @Composable
 fun statusBadgeColors(
     status: GarmentStatus,
-    darkTheme: Boolean = isSystemInDarkTheme()
+    darkTheme: Boolean = LocalDarkTheme.current
 ): Pair<Color, Color> = when (status) {
     GarmentStatus.CLEAN -> if (darkTheme) {
         StatusCleanContainerDark to StatusCleanContentDark

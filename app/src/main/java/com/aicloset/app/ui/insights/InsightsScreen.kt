@@ -27,27 +27,35 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -75,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicloset.app.data.local.GarmentEntity
+import com.aicloset.app.data.local.SavedOutfitEntity
 import com.aicloset.app.data.local.WearLogEntity
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentSeason
@@ -372,8 +381,13 @@ fun InsightsScreen(
                             selectedDate = uiState.selectedDate,
                             wearLogs = uiState.wearLogs,
                             garmentsById = uiState.allGarmentsById,
+                            activeGarments = uiState.activeGarments,
+                            savedOutfits = uiState.savedOutfits,
                             onChangeMonth = viewModel::changeMonth,
-                            onSelectDate = viewModel::selectDate
+                            onSelectDate = viewModel::selectDate,
+                            onLogOrPlan = viewModel::logOrPlanOutfit,
+                            onMarkPlannedWorn = viewModel::markPlannedWorn,
+                            onDeleteLog = viewModel::deleteWearLog
                         )
                     }
                 }
@@ -709,17 +723,25 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WearCalendarSection(
     selectedMonth: YearMonth,
     selectedDate: LocalDate,
     wearLogs: List<WearLogEntity>,
     garmentsById: Map<Long, GarmentEntity>,
+    activeGarments: List<GarmentEntity>,
+    savedOutfits: List<SavedOutfitEntity>,
     onChangeMonth: (Long) -> Unit,
-    onSelectDate: (LocalDate) -> Unit
+    onSelectDate: (LocalDate) -> Unit,
+    onLogOrPlan: (date: LocalDate, outfitName: String, itemIds: List<Long>, isPlanned: Boolean) -> Unit,
+    onMarkPlannedWorn: (WearLogEntity) -> Unit,
+    onDeleteLog: (WearLogEntity) -> Unit
 ) {
     val logsByDay = remember(wearLogs) { wearLogs.groupBy { it.dateEpochDay } }
     val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()) }
+    var showLogSheet by remember { mutableStateOf(false) }
+    var logToDelete by remember { mutableStateOf<WearLogEntity?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
@@ -767,7 +789,9 @@ private fun WearCalendarSection(
                             val dayNum = cellIndex - leadingEmpty + 1
                             if (dayNum in 1..daysInMonth) {
                                 val date = selectedMonth.atDay(dayNum)
-                                val hasLog = logsByDay.containsKey(date.toEpochDay())
+                                val dayEntries = logsByDay[date.toEpochDay()].orEmpty()
+                                val hasWorn = dayEntries.any { !it.isPlanned }
+                                val hasPlanned = dayEntries.any { it.isPlanned }
                                 val isSelected = date == selectedDate
                                 Box(
                                     modifier = Modifier
@@ -787,15 +811,31 @@ private fun WearCalendarSection(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                         )
-                                        if (hasLog) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.secondary
+                                        if (hasWorn || hasPlanned) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                if (hasWorn) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.secondary
+                                                            )
                                                     )
-                                            )
+                                                }
+                                                if (hasPlanned) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(5.dp)
+                                                            .clip(CircleShape)
+                                                            .border(
+                                                                width = 1.dp,
+                                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                                                shape = CircleShape
+                                                            )
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -808,9 +848,23 @@ private fun WearCalendarSection(
             }
         }
 
-        val dayLogs = logsByDay[selectedDate.toEpochDay()].orEmpty()
-        Text("Outfits on $selectedDate", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Outfits on $selectedDate", style = MaterialTheme.typography.titleMedium)
+            FilledTonalButton(
+                onClick = { showLogSheet = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (selectedDate.isAfter(LocalDate.now())) "Plan Outfit" else "Log / Plan")
+            }
+        }
 
+        val dayLogs = logsByDay[selectedDate.toEpochDay()].orEmpty()
         if (dayLogs.isEmpty()) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -818,7 +872,7 @@ private fun WearCalendarSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "No outfit logged on this date.",
+                    text = "No outfit logged or planned on this date.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
@@ -832,9 +886,42 @@ private fun WearCalendarSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(log.outfitName, style = MaterialTheme.typography.titleSmall)
-                        log.weatherSummary?.let {
-                            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(log.outfitName, style = MaterialTheme.typography.titleSmall)
+                                    if (log.isPlanned) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                "Planned",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                log.weatherSummary?.let {
+                                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(onClick = { logToDelete = log }) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete entry",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                         val items = log.itemIds.mapNotNull { garmentsById[it] }
                         if (items.isNotEmpty()) {
@@ -845,9 +932,137 @@ private fun WearCalendarSection(
                                 items.forEach { OutfitGarmentThumb(it) }
                             }
                         }
+                        if (log.isPlanned) {
+                            Button(
+                                onClick = { onMarkPlannedWorn(log) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Mark Worn")
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showLogSheet) {
+        val defaultPlanned = selectedDate.isAfter(LocalDate.now())
+        var isPlanned by remember(selectedDate) { mutableStateOf(defaultPlanned) }
+        var outfitName by remember(selectedDate) { mutableStateOf("") }
+        var pickedIds by remember(selectedDate) { mutableStateOf<Set<Long>>(emptySet()) }
+
+        ModalBottomSheet(onDismissRequest = { showLogSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Outfit for $selectedDate", style = MaterialTheme.typography.titleLarge)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isPlanned,
+                        onClick = { isPlanned = false },
+                        label = { Text("Worn") }
+                    )
+                    FilterChip(
+                        selected = isPlanned,
+                        onClick = { isPlanned = true },
+                        label = { Text("Plan Ahead") }
+                    )
+                }
+
+                if (savedOutfits.isNotEmpty()) {
+                    Text("Quick-Pick Saved Look", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        savedOutfits.forEach { saved ->
+                            AssistChip(
+                                onClick = {
+                                    outfitName = saved.name
+                                    pickedIds = saved.itemIds.toSet()
+                                },
+                                label = { Text(saved.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = outfitName,
+                    onValueChange = { outfitName = it },
+                    label = { Text("Outfit Name") },
+                    placeholder = { Text("e.g., Friday Smart Casual") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Pick Active Garments (${pickedIds.size} selected)", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    activeGarments.take(24).forEach { garment ->
+                        val selected = garment.id in pickedIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                pickedIds = if (selected) pickedIds - garment.id else pickedIds + garment.id
+                            },
+                            label = { Text(garment.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onLogOrPlan(
+                            selectedDate,
+                            outfitName.ifBlank { if (isPlanned) "Planned Look" else "Logged Outfit" },
+                            pickedIds.toList(),
+                            isPlanned
+                        )
+                        showLogSheet = false
+                    },
+                    enabled = pickedIds.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isPlanned) "Save Planned Outfit" else "Log Worn Outfit")
+                }
+            }
+        }
+    }
+
+    logToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { logToDelete = null },
+            title = { Text("Remove calendar entry?") },
+            text = { Text("Delete \"${target.outfitName}\" from $selectedDate?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        logToDelete = null
+                        onDeleteLog(target)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { logToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

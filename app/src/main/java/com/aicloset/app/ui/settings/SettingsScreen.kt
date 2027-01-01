@@ -1,5 +1,8 @@
 package com.aicloset.app.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -24,6 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,9 +54,13 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -62,11 +73,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aicloset.app.domain.model.AppThemeMode
 import com.aicloset.app.domain.model.DefaultLocations
 import com.aicloset.app.domain.model.SupportedCurrencies
 import com.aicloset.app.domain.model.SupportedGeminiModels
@@ -80,9 +94,11 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showApiKey by remember { mutableStateOf(false) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
+    var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
@@ -93,7 +109,28 @@ fun SettingsScreen(
     val restoreBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.restoreBackup(uri)
+        if (uri != null) pendingRestoreUri = uri
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.useCurrentGpsLocation()
+        } else {
+            viewModel.showMessage("Location permission denied. You can search any city instead.")
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.onMorningNotificationToggled(true)
+        } else {
+            viewModel.onMorningNotificationToggled(false)
+            viewModel.showMessage("Notification permission denied. Widget auto-refresh still works silently.")
+        }
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -114,7 +151,7 @@ fun SettingsScreen(
                     Column {
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "Private on-device storage · v2.0",
+                            text = "Private on-device storage · v2.1",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -131,6 +168,53 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Appearance & Studio Look
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Appearance & Studio", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AppThemeMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = uiState.themeMode == mode,
+                                onClick = { viewModel.onThemeModeSelected(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index, AppThemeMode.entries.size),
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Studio Grey Cards & Auto-Light", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Free on-device light-grey backdrop, soft shadow, and subtle white-balance polish on cutouts.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.studioPolishEnabled,
+                            onCheckedChange = viewModel::onStudioPolishToggled
+                        )
+                    }
+                }
+            }
+
             // Gemini API section + Test API Key
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -244,7 +328,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Weather Location + City Search
+            // Weather Location + City Search + Use GPS
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(20.dp),
@@ -254,9 +338,39 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Weather Location", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Weather Location", style = MaterialTheme.typography.titleMedium)
+                        }
+                        TextButton(
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    viewModel.useCurrentGpsLocation()
+                                } else {
+                                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                }
+                            },
+                            enabled = !uiState.isLocatingGps
+                        ) {
+                            if (uiState.isLocatingGps) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Locating…")
+                            } else {
+                                Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Use GPS")
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -264,7 +378,7 @@ fun SettingsScreen(
                             value = uiState.citySearchQuery,
                             onValueChange = viewModel::onCitySearchQueryChanged,
                             label = { Text("Search any city (Open-Meteo)") },
-                            placeholder = { Text("e.g., Tangier, Madrid, Tokyo") },
+                            placeholder = { Text("e.g., Marrakech, Tangier, Tokyo") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -334,6 +448,88 @@ fun SettingsScreen(
                             AssistChip(
                                 onClick = { viewModel.applyLocationPreset(preset) },
                                 label = { Text(preset.cityName) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Morning Widget & Alerts
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Morning Widget & Alerts", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Auto-refresh widget daily", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Updates weather & promotes planned Calendar outfits automatically each morning.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.morningWidgetAutoRefresh,
+                            onCheckedChange = viewModel::onMorningAutoRefreshToggled
+                        )
+                    }
+
+                    if (uiState.morningWidgetAutoRefresh) {
+                        Text("Preferred Refresh Time", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(6, 7, 8, 9).forEach { hour ->
+                                FilterChip(
+                                    selected = uiState.morningRefreshHour == hour,
+                                    onClick = { viewModel.onMorningRefreshHourSelected(hour) },
+                                    label = { Text("$hour:00 AM") }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("Morning outfit notification", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Sends one daily reminder with weather and today's look.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uiState.morningNotificationEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            viewModel.onMorningNotificationToggled(true)
+                                        } else {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    } else {
+                                        viewModel.onMorningNotificationToggled(enable)
+                                    }
+                                }
                             )
                         }
                     }
@@ -430,7 +626,7 @@ fun SettingsScreen(
                 ) {
                     Text("Backup & Restore (.zip)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Exports your Room database and PNG cutouts (API key excluded). Pick local storage or Google Drive right from Android's file picker.",
+                        "Exports your Room database and PNG cutouts (API key excluded). Restore validates safely and cleans up unused old images.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -492,5 +688,33 @@ fun SettingsScreen(
                 Text("Save Settings")
             }
         }
+    }
+
+    pendingRestoreUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreUri = null },
+            title = { Text("Replace current closet?") },
+            text = {
+                Text(
+                    "Restoring this backup will replace all current garments, lookbook outfits, calendar logs, and preferences (your Gemini API key stays untouched). Make sure you exported a backup if you want to keep current items."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val chosen = uri
+                        pendingRestoreUri = null
+                        viewModel.restoreBackup(chosen)
+                    }
+                ) {
+                    Text("Replace & Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreUri = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

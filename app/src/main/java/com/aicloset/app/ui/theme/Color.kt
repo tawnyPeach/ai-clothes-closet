@@ -57,3 +57,10 @@ val StatusLaundryContainerLight = Color(0xFFFCE2DC)
 val StatusLaundryContentLight = Color(0xFF8A2B18)
 val StatusLaundryContainerDark = Color(0xFF4A1F16)
 val StatusLaundryContentDark = Color(0xFFF5ACA0)
+
+// Studio grey e-commerce backdrop for cutouts
+val StudioCardLight = Color(0xFFECEEF0)
+val StudioCardHighlightLight = Color(0xFFF4F5F7)
+val StudioCardDark = Color(0xFF242629)
+val StudioCardHighlightDark = Color(0xFF2E3135)
+

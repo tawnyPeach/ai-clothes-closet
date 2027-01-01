@@ -470,6 +470,33 @@ class StylistViewModel(
         )
     }
 
+    fun shareOutfitCard(
+        context: android.content.Context,
+        title: String,
+        subtitle: String?,
+        garments: List<GarmentEntity>,
+        placements: List<CanvasItemPlacement> = emptyList()
+    ) {
+        if (garments.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val uri = repository.renderShareableOutfitCard(
+                    title = title,
+                    subtitle = subtitle,
+                    garments = garments,
+                    placements = placements
+                )
+                com.aicloset.app.data.local.OutfitShareRenderer.shareOutfitPng(context, uri, title)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                localState.value = localState.value.copy(
+                    snackbarMessage = "Could not render share card: ${error.message ?: "Unknown error"}"
+                )
+            }
+        }
+    }
+
     fun decodeCanvasLayout(jsonStr: String?): List<CanvasItemPlacement> {
         if (jsonStr.isNullOrBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<CanvasItemPlacement>>(jsonStr) }

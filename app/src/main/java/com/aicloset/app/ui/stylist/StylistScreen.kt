@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.WaterDrop
@@ -77,9 +80,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.aicloset.app.data.local.GarmentEntity
@@ -89,8 +97,13 @@ import com.aicloset.app.domain.model.CanvasItemPlacement
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.OutfitSuggestion
 import com.aicloset.app.domain.model.WeatherSnapshot
+import com.aicloset.app.ui.closet.StudioGarmentStage
+import com.aicloset.app.ui.theme.LocalDarkTheme
+import com.aicloset.app.ui.theme.StudioCardDark
+import com.aicloset.app.ui.theme.StudioCardLight
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val OccasionPresets = listOf(
     "Office then coffee",
@@ -122,6 +135,7 @@ fun StylistScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showAnchorPicker by remember { mutableStateOf(false) }
     var dislikeTarget by remember { mutableStateOf<Pair<String, OutfitSuggestion>?>(null) }
@@ -373,6 +387,17 @@ fun StylistScreen(
                                 onSaveClick = { viewModel.saveSuggestedOutfit(outfit) },
                                 onThumbsUp = { viewModel.submitFeedback(key, outfit, true) },
                                 onThumbsDown = { dislikeTarget = key to outfit },
+                                onShareClick = {
+                                    val wSub = uiState.weather?.let {
+                                        "${it.locationLabel} · ${String.format(Locale.US, "%.0f°C", it.temperatureC)} ${it.conditionLabel}"
+                                    }
+                                    viewModel.shareOutfitCard(
+                                        context = context,
+                                        title = outfit.outfitName,
+                                        subtitle = wSub,
+                                        garments = outfit.garments
+                                    )
+                                },
                                 onOpenCanvas = {
                                     val autoPlacements = outfit.garments.mapIndexed { idx, g ->
                                         CanvasItemPlacement(
@@ -600,13 +625,24 @@ fun StylistScreen(
                         }
                     } else {
                         items(uiState.savedOutfits, key = { it.id }) { saved ->
+                            val decodedPlacements = viewModel.decodeCanvasLayout(saved.canvasLayoutJson)
                             SavedOutfitCard(
                                 saved = saved,
                                 garmentsById = uiState.allGarmentsById,
+                                placements = decodedPlacements,
                                 onWearToday = { viewModel.wearSavedOutfitToday(saved) },
+                                onShare = {
+                                    val items = saved.itemIds.mapNotNull { uiState.allGarmentsById[it] }
+                                    viewModel.shareOutfitCard(
+                                        context = context,
+                                        title = saved.name,
+                                        subtitle = saved.occasion.ifBlank { "Lookbook Flat-Lay" },
+                                        garments = items,
+                                        placements = decodedPlacements
+                                    )
+                                },
                                 onEditCanvas = {
-                                    val decoded = viewModel.decodeCanvasLayout(saved.canvasLayoutJson)
-                                    val placements = decoded.ifEmpty {
+                                    val placements = decodedPlacements.ifEmpty {
                                         saved.itemIds.mapIndexed { idx, id ->
                                             CanvasItemPlacement(
                                                 garmentId = id,
@@ -705,6 +741,16 @@ fun StylistScreen(
             initialPlacements = session.placements,
             availableGarments = uiState.activeGarments,
             onDismiss = { canvasSession = null },
+            onShare = { title, placements ->
+                val items = placements.mapNotNull { uiState.allGarmentsById[it.garmentId] }
+                viewModel.shareOutfitCard(
+                    context = context,
+                    title = title,
+                    subtitle = "Lookbook Flat-Lay",
+                    garments = items,
+                    placements = placements
+                )
+            },
             onSave = { title, placements ->
                 viewModel.saveCanvasOutfit(
                     existingId = session.existingId,
@@ -928,6 +974,7 @@ private fun OutfitCard(
     onSaveClick: () -> Unit,
     onThumbsUp: () -> Unit,
     onThumbsDown: () -> Unit,
+    onShareClick: () -> Unit,
     onOpenCanvas: () -> Unit
 ) {
     Card(
@@ -950,6 +997,9 @@ private fun OutfitCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onShareClick) {
+                    Icon(Icons.Outlined.Share, contentDescription = "Share outfit image")
+                }
                 IconButton(onClick = onOpenCanvas) {
                     Icon(Icons.Outlined.Brush, contentDescription = "Open on Lookbook canvas")
                 }
@@ -1021,11 +1071,16 @@ private fun OutfitCard(
 private fun SavedOutfitCard(
     saved: SavedOutfitEntity,
     garmentsById: Map<Long, GarmentEntity>,
+    placements: List<CanvasItemPlacement>,
     onWearToday: () -> Unit,
+    onShare: () -> Unit,
     onEditCanvas: () -> Unit,
     onDelete: () -> Unit
 ) {
     val items = saved.itemIds.mapNotNull { garmentsById[it] }
+    val darkTheme = LocalDarkTheme.current
+    val density = LocalDensity.current
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1047,16 +1102,70 @@ private fun SavedOutfitCard(
                         Text(saved.occasion, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                IconButton(onClick = onShare) {
+                    Icon(Icons.Outlined.Share, contentDescription = "Share outfit image")
+                }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete saved look", tint = MaterialTheme.colorScheme.error)
                 }
             }
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items.forEach { OutfitGarmentThumb(it) }
+
+            if (placements.isNotEmpty()) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (darkTheme) StudioCardDark else StudioCardLight)
+                        .clickable(onClick = onEditCanvas)
+                ) {
+                    val boardW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    val boardH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val baseSizeDp = 64.dp
+                    val baseSizePx = with(density) { baseSizeDp.toPx() }
+
+                    placements.sortedBy { it.zIndex }.forEach { placement ->
+                        val garment = garmentsById[placement.garmentId] ?: return@forEach
+                        val imgPath = garment.displayImagePath()
+                        Box(
+                            modifier = Modifier
+                                .zIndex(placement.zIndex.toFloat())
+                                .offset {
+                                    IntOffset(
+                                        x = (placement.xFraction * boardW - baseSizePx / 2f).roundToInt(),
+                                        y = (placement.yFraction * boardH - baseSizePx / 2f).roundToInt()
+                                    )
+                                }
+                                .size(baseSizeDp)
+                                .graphicsLayer(
+                                    scaleX = placement.scale,
+                                    scaleY = placement.scale,
+                                    rotationZ = placement.rotationDeg
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (imgPath.isNotBlank() && File(imgPath).exists()) {
+                                AsyncImage(
+                                    model = File(imgPath),
+                                    contentDescription = garment.name,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
+                            } else {
+                                Icon(Icons.Outlined.Checkroom, contentDescription = null)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items.forEach { OutfitGarmentThumb(it) }
+                }
             }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEditCanvas, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1079,25 +1188,14 @@ internal fun OutfitGarmentThumb(garment: GarmentEntity) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(94.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-            contentAlignment = Alignment.Center
+        StudioGarmentStage(
+            imagePath = path,
+            contentDescription = garment.name,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = 6.dp,
+            modifier = Modifier.size(94.dp)
         ) {
-            if (path.isNotBlank() && File(path).exists()) {
-                AsyncImage(
-                    model = File(path),
-                    contentDescription = garment.name,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Icon(Icons.Outlined.Checkroom, contentDescription = null)
-            }
+            Icon(Icons.Outlined.Checkroom, contentDescription = null)
         }
         Text(
             text = garment.name,

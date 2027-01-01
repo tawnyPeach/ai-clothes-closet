@@ -70,7 +70,10 @@ class ImportGarmentsUseCase(
                         isRunning = true
                     )
                 )
-                val processed = imageProcessor.processGarmentUri(uri)
+                val processed = imageProcessor.processGarmentUri(
+                    uri = uri,
+                    applyStudioPolish = settings.studioPolishEnabled
+                )
                 processedCutoutPath = processed.cutoutPath
                 processedOriginalPath = processed.originalPath
 
@@ -118,6 +121,7 @@ class ImportGarmentsUseCase(
                     fit = tags.fit,
                     status = GarmentStatus.CLEAN.name,
                     wearCount = 0,
+                    totalWearCount = 0,
                     maxWearsBeforeWash = GarmentCategory.defaultMaxWears(tags.category),
                     lastWornAt = null,
                     createdAt = System.currentTimeMillis()

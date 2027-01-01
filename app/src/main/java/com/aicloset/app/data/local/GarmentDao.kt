@@ -47,8 +47,17 @@ interface GarmentDao {
     @Query("DELETE FROM garments")
     suspend fun deleteAll()
 
-    @Query("UPDATE garments SET status = 'CLEAN', wearCount = 0 WHERE status = 'IN_LAUNDRY'")
+    @Query("UPDATE garments SET status = 'CLEAN', wearCount = 0 WHERE status = 'IN_LAUNDRY' AND closetSection = 'ACTIVE'")
     suspend fun resetAllLaundry(): Int
+
+    @Query("UPDATE garments SET closetSection = :section WHERE id IN (:ids)")
+    suspend fun updateSectionForIds(ids: List<Long>, section: String): Int
+
+    @Query("UPDATE garments SET status = :status, wearCount = CASE WHEN :status = 'CLEAN' THEN 0 ELSE wearCount END WHERE id IN (:ids)")
+    suspend fun updateStatusForIds(ids: List<Long>, status: String): Int
+
+    @Query("DELETE FROM garments WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>): Int
 
     @Transaction
     suspend fun logWearForItems(ids: List<Long>, wornAt: Long): WearUpdateSummary {
@@ -66,8 +75,9 @@ interface GarmentDao {
             update(
                 item.copy(
                     wearCount = nextWearCount,
+                    totalWearCount = maxOf(item.totalWearCount, item.wearCount) + 1,
                     status = nextStatus.name,
-                    lastWornAt = wornAt
+                    lastWornAt = maxOf(item.lastWornAt ?: 0L, wornAt)
                 )
             )
         }
