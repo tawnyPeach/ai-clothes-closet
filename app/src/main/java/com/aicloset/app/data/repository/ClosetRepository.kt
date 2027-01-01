@@ -42,7 +42,10 @@ import com.aicloset.app.domain.model.WeatherSnapshot
 import com.aicloset.app.domain.model.WidgetOutfitSnapshot
 import com.aicloset.app.domain.usecase.StyleProfileBuilder
 import com.aicloset.app.widget.MorningOutfitWidget
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -85,10 +88,7 @@ class ClosetRepository(
         garment: GarmentEntity,
         photoUri: Uri?
     ): GarmentEntity {
-        val settings = settingsDataStore.getCurrentSettings()
-        val processed = photoUri?.let {
-            imageProcessor.processGarmentUri(it, applyStudioPolish = settings.studioPolishEnabled)
-        }
+        val processed = photoUri?.let { imageProcessor.processGarmentUri(it) }
         val toInsert = garment.copy(
             imagePath = processed?.cutoutPath.orEmpty(),
             originalImagePath = processed?.originalPath.orEmpty(),
@@ -104,11 +104,7 @@ class ClosetRepository(
         garment: GarmentEntity,
         photoUri: Uri
     ): GarmentEntity {
-        val settings = settingsDataStore.getCurrentSettings()
-        val processed = imageProcessor.processGarmentUri(
-            uri = photoUri,
-            applyStudioPolish = settings.studioPolishEnabled
-        )
+        val processed = imageProcessor.processGarmentUri(uri = photoUri)
         val updated = garment.copy(
             imagePath = processed.cutoutPath,
             originalImagePath = processed.originalPath,
@@ -181,14 +177,26 @@ class ClosetRepository(
 
     suspend fun retagGarment(garment: GarmentEntity): GarmentEntity {
         val settings = settingsDataStore.getCurrentSettings()
-        val imageBytes = imageProcessor.readImageBytes(garment.displayImagePath())
+        val restoredCutoutPath = imageProcessor.restoreTrueColorsFromOriginal(
+            cutoutPath = garment.imagePath,
+            originalPath = garment.originalImagePath
+        )
+        val effectiveCutoutPath = restoredCutoutPath ?: garment.imagePath
+        val payload = imageProcessor.prepareTaggingPayloadFromFiles(
+            cutoutPath = effectiveCutoutPath,
+            originalPath = garment.originalImagePath
+        )
         val tags = geminiStylistService.analyzeGarmentImage(
             apiKey = settings.geminiApiKey,
             model = settings.selectedModel,
-            imageBytes = imageBytes,
-            mimeType = "image/png"
+            imageBytes = payload.cutoutOnGreyJpegBytes,
+            mimeType = "image/jpeg",
+            referenceImageBytes = payload.originalJpegBytes,
+            referenceMimeType = "image/jpeg",
+            colorTelemetryHint = payload.colorTelemetry?.formatForPrompt()
         )
         val updated = garment.copy(
+            imagePath = effectiveCutoutPath,
             name = tags.name,
             category = tags.category,
             subcategory = tags.subcategory,
@@ -202,6 +210,46 @@ class ClosetRepository(
         )
         garmentDao.update(updated)
         return updated
+    }
+
+    suspend fun bulkRetagGarments(
+        garments: List<GarmentEntity>,
+        onProgress: (current: Int, total: Int, stageMessage: String) -> Unit
+    ): Pair<Int, String?> {
+        val eligible = garments.filter { g ->
+            (g.imagePath.isNotBlank() && File(g.imagePath).exists()) ||
+                (g.originalImagePath.isNotBlank() && File(g.originalImagePath).exists())
+        }
+        if (eligible.isEmpty()) return 0 to "No selected items have a photo to re-tag."
+
+        var succeeded = 0
+        var lastError: String? = null
+        val total = eligible.size
+
+        for ((index, item) in eligible.withIndex()) {
+            val displayIndex = index + 1
+            if (index > 0) {
+                onProgress(
+                    displayIndex,
+                    total,
+                    "Pausing ${GeminiStylistService.BATCH_IMPORT_DELAY_MS / 1000}s for rate limit before item $displayIndex/$total…"
+                )
+                delay(GeminiStylistService.BATCH_IMPORT_DELAY_MS)
+            }
+            onProgress(displayIndex, total, "Re-tagging \"${item.name}\" ($displayIndex/$total) with true colors…")
+            try {
+                retagGarment(item)
+                succeeded++
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                lastError = error.message ?: "Failed to re-tag ${item.name}."
+                if (GeminiStylistService.isAuthError(error)) {
+                    break
+                }
+            }
+        }
+        return succeeded to lastError
     }
 
     suspend fun saveCutoutTouchUp(
@@ -606,10 +654,7 @@ class ClosetRepository(
         onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
     ): PurchaseEvaluationResolved {
         val settings = settingsDataStore.getCurrentSettings()
-        val processed = imageProcessor.processGarmentUri(
-            uri = uri,
-            applyStudioPolish = settings.studioPolishEnabled
-        )
+        val processed = imageProcessor.processGarmentUri(uri = uri)
         try {
             val allGarments = garmentDao.getAllSnapshot()
             val ownedGarments = allGarments.filter {
@@ -625,10 +670,13 @@ class ClosetRepository(
             val result = geminiStylistService.evaluatePurchaseCandidate(
                 apiKey = settings.geminiApiKey,
                 model = settings.selectedModel,
-                imageBytes = processed.cutoutPngBytes,
-                mimeType = "image/png",
+                imageBytes = processed.taggingPayload.cutoutOnGreyJpegBytes,
+                mimeType = "image/jpeg",
                 existingGarments = ownedGarments,
                 styleProfileSummary = styleSummary,
+                referenceImageBytes = processed.taggingPayload.originalJpegBytes,
+                referenceMimeType = "image/jpeg",
+                colorTelemetryHint = processed.taggingPayload.colorTelemetry?.formatForPrompt(),
                 onRetry = onRetry
             )
             return PurchaseEvaluationResolved(
@@ -651,11 +699,7 @@ class ClosetRepository(
         detectedItem: GarmentTagResult,
         targetSection: ClosetSection
     ): GarmentEntity {
-        val settings = settingsDataStore.getCurrentSettings()
-        val processed = imageProcessor.processGarmentUri(
-            uri = uri,
-            applyStudioPolish = settings.studioPolishEnabled
-        )
+        val processed = imageProcessor.processGarmentUri(uri = uri)
         val normalized = detectedItem.normalized()
         val entity = GarmentEntity(
             imagePath = processed.cutoutPath,

@@ -151,7 +151,7 @@ fun SettingsScreen(
                     Column {
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "Private on-device storage · v2.1",
+                            text = "Private on-device storage · v2.1.1",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -200,9 +200,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Studio Grey Cards & Auto-Light", style = MaterialTheme.typography.bodyLarge)
+                            Text("Studio Grey Cards", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Free on-device light-grey backdrop, soft shadow, and subtle white-balance polish on cutouts.",
+                                "Display cutouts on a soft studio-grey backdrop with a subtle shadow. Garment colors are never altered.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

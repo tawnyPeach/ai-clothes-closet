@@ -50,6 +50,7 @@ data class ClosetUiState(
     val isSavingBrush: Boolean = false,
     val isSavingManual: Boolean = false,
     val isReplacingPhoto: Boolean = false,
+    val bulkRetagStatus: String? = null,
     val selectedGarmentIds: Set<Long> = emptySet(),
     val importProgress: BatchImportProgress = BatchImportProgress(),
     val snackbarMessage: String? = null
@@ -78,6 +79,7 @@ private data class ClosetBusyState(
     val isSavingBrush: Boolean = false,
     val isSavingManual: Boolean = false,
     val isReplacingPhoto: Boolean = false,
+    val bulkRetagStatus: String? = null,
     val selectedGarmentIds: Set<Long> = emptySet(),
     val importProgress: BatchImportProgress = BatchImportProgress(),
     val snackbarMessage: String? = null
@@ -165,6 +167,7 @@ class ClosetViewModel(
             isSavingBrush = busy.isSavingBrush,
             isSavingManual = busy.isSavingManual,
             isReplacingPhoto = busy.isReplacingPhoto,
+            bulkRetagStatus = busy.bulkRetagStatus,
             selectedGarmentIds = validSelection,
             importProgress = busy.importProgress,
             snackbarMessage = busy.snackbarMessage
@@ -357,6 +360,49 @@ class ClosetViewModel(
                 selectedGarmentIds = emptySet(),
                 snackbarMessage = "Deleted $count garment${if (count == 1) "" else "s"}."
             )
+        }
+    }
+
+    fun bulkRetagSelected() {
+        val ids = busyState.value.selectedGarmentIds
+        if (ids.isEmpty() || busyState.value.bulkRetagStatus != null) return
+        val targets = uiState.value.allGarments.filter { it.id in ids }
+        viewModelScope.launch {
+            try {
+                val settings = repository.getCurrentSettings()
+                if (settings.geminiApiKey.isBlank()) {
+                    busyState.value = busyState.value.copy(
+                        snackbarMessage = "Add your Gemini API key in Settings to bulk re-tag colors."
+                    )
+                    return@launch
+                }
+                busyState.value = busyState.value.copy(
+                    selectedGarmentIds = emptySet(),
+                    bulkRetagStatus = "Preparing true-color re-tag for ${targets.size} item${if (targets.size == 1) "" else "s"}…"
+                )
+                val (succeeded, lastError) = repository.bulkRetagGarments(targets) { _, _, stageMessage ->
+                    busyState.value = busyState.value.copy(bulkRetagStatus = stageMessage)
+                }
+                val summary = when {
+                    succeeded > 0 && lastError == null ->
+                        "Re-tagged $succeeded item${if (succeeded == 1) "" else "s"} with true colors."
+                    succeeded > 0 ->
+                        "Re-tagged $succeeded item${if (succeeded == 1) "" else "s"}. Error: $lastError"
+                    else -> lastError ?: "Could not re-tag selected items."
+                }
+                busyState.value = busyState.value.copy(
+                    bulkRetagStatus = null,
+                    snackbarMessage = summary
+                )
+            } catch (ce: CancellationException) {
+                busyState.value = busyState.value.copy(bulkRetagStatus = null)
+                throw ce
+            } catch (error: Throwable) {
+                busyState.value = busyState.value.copy(
+                    bulkRetagStatus = null,
+                    snackbarMessage = error.message ?: "Bulk re-tag failed."
+                )
+            }
         }
     }
 

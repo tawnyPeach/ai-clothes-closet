@@ -30,15 +30,44 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class GarmentColorTelemetry(
+    val primaryHex: String,
+    val primaryR: Int,
+    val primaryG: Int,
+    val primaryB: Int,
+    val primaryCoveragePct: Int,
+    val primarySummary: String,
+    val secondaryHex: String? = null,
+    val secondaryCoveragePct: Int = 0,
+    val secondarySummary: String? = null
+) {
+    fun formatForPrompt(): String = buildString {
+        append("Primary measured fabric pixel cluster (~$primaryCoveragePct%): $primaryHex (R=$primaryR, G=$primaryG, B=$primaryB) — $primarySummary.")
+        if (secondaryHex != null && secondarySummary != null) {
+            append(" Secondary prominent cluster (~$secondaryCoveragePct%): $secondaryHex — $secondarySummary.")
+        }
+    }
+}
+
+data class GarmentTaggingPayload(
+    val cutoutOnGreyJpegBytes: ByteArray,
+    val originalJpegBytes: ByteArray?,
+    val colorTelemetry: GarmentColorTelemetry?
+)
 
 data class ProcessedGarmentImages(
     val cutoutPath: String,
     val originalPath: String,
     val cutoutPngBytes: ByteArray,
+    val taggingPayload: GarmentTaggingPayload,
     val usedSegmentation: Boolean
 )
 
@@ -118,10 +147,111 @@ class GarmentImageProcessor(private val context: Context) {
         newCutoutFile.absolutePath
     }
 
-    suspend fun processGarmentUri(
-        uri: Uri,
-        applyStudioPolish: Boolean = true
-    ): ProcessedGarmentImages = withContext(Dispatchers.IO) {
+    suspend fun prepareTaggingPayloadFromFiles(
+        cutoutPath: String,
+        originalPath: String
+    ): GarmentTaggingPayload = withContext(Dispatchers.IO) {
+        val cutoutFile = File(cutoutPath).takeIf { cutoutPath.isNotBlank() && it.exists() }
+        val origFile = File(originalPath).takeIf { originalPath.isNotBlank() && it.exists() }
+        val primarySource = cutoutFile ?: origFile
+            ?: throw IOException("Garment image not found on device.")
+
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val cutoutBitmap = BitmapFactory.decodeFile(primarySource.absolutePath, opts)
+            ?: throw IOException("Unable to decode garment image for tagging.")
+        val originalBitmap = if (
+            origFile != null && origFile.absolutePath != primarySource.absolutePath
+        ) {
+            BitmapFactory.decodeFile(origFile.absolutePath, opts)
+        } else {
+            null
+        }
+
+        try {
+            buildTaggingPayload(cutoutBitmap, originalBitmap)
+        } finally {
+            if (!cutoutBitmap.isRecycled) cutoutBitmap.recycle()
+            if (originalBitmap != null && !originalBitmap.isRecycled) originalBitmap.recycle()
+        }
+    }
+
+    /**
+     * Copies exact unmodified RGB channels from [originalPath] onto the alpha mask of [cutoutPath]
+     * so garments previously washed out by v2.1.0 studio lighting math regain their true colors.
+     * Returns the new cutout path if pixels changed, or null if the cutout already matches original RGB.
+     */
+    suspend fun restoreTrueColorsFromOriginal(
+        cutoutPath: String,
+        originalPath: String
+    ): String? = withContext(Dispatchers.IO) {
+        if (cutoutPath.isBlank() || originalPath.isBlank()) return@withContext null
+        val cutoutFile = File(cutoutPath)
+        val originalFile = File(originalPath)
+        if (!cutoutFile.exists() || !originalFile.exists()) return@withContext null
+        if (cutoutFile.canonicalPath == originalFile.canonicalPath) return@withContext null
+
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val cutoutBmp = BitmapFactory.decodeFile(cutoutFile.absolutePath, opts) ?: return@withContext null
+        val origBmp = BitmapFactory.decodeFile(originalFile.absolutePath, opts) ?: run {
+            cutoutBmp.recycle()
+            return@withContext null
+        }
+
+        try {
+            if (cutoutBmp.width != origBmp.width || cutoutBmp.height != origBmp.height) {
+                return@withContext null
+            }
+
+            val width = cutoutBmp.width
+            val height = cutoutBmp.height
+            val cutoutPixels = IntArray(width * height)
+            val origPixels = IntArray(width * height)
+            cutoutBmp.getPixels(cutoutPixels, 0, width, 0, 0, width, height)
+            origBmp.getPixels(origPixels, 0, width, 0, 0, width, height)
+
+            var opaqueCount = 0
+            var changedCount = 0
+            for (i in cutoutPixels.indices) {
+                val cPx = cutoutPixels[i]
+                val alpha = Color.alpha(cPx)
+                if (alpha <= ALPHA_THRESHOLD) continue
+                opaqueCount++
+
+                val oPx = origPixels[i]
+                val oR = Color.red(oPx)
+                val oG = Color.green(oPx)
+                val oB = Color.blue(oPx)
+                if (
+                    abs(Color.red(cPx) - oR) >= 3 ||
+                    abs(Color.green(cPx) - oG) >= 3 ||
+                    abs(Color.blue(cPx) - oB) >= 3
+                ) {
+                    changedCount++
+                }
+                cutoutPixels[i] = Color.argb(alpha, oR, oG, oB)
+            }
+
+            if (opaqueCount == 0 || changedCount * 100 < opaqueCount) {
+                return@withContext null
+            }
+
+            val restored = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            restored.setPixels(cutoutPixels, 0, width, 0, 0, width, height)
+            val newCutoutFile = File(garmentsDir, "cutout_${UUID.randomUUID()}.png")
+            savePng(restored, newCutoutFile)
+            restored.recycle()
+
+            if (cutoutFile.exists() && cutoutFile.canonicalPath != originalFile.canonicalPath) {
+                runCatching { cutoutFile.delete() }
+            }
+            newCutoutFile.absolutePath
+        } finally {
+            if (!cutoutBmp.isRecycled) cutoutBmp.recycle()
+            if (!origBmp.isRecycled) origBmp.recycle()
+        }
+    }
+
+    suspend fun processGarmentUri(uri: Uri): ProcessedGarmentImages = withContext(Dispatchers.IO) {
         val rawLoaded = loadAndResizeBitmap(uri)
             ?: throw IOException("Unable to decode the selected image.")
         val resized = ensureSoftwareArgb8888(rawLoaded)
@@ -158,28 +288,21 @@ class GarmentImageProcessor(private val context: Context) {
             segmented ?: resized
         }
 
+        // Preserve exact untouched garment colors — never apply white-balance or exposure shifts.
         savePng(alignedOriginal, originalFile)
-
-        val finalBitmap = if (applyStudioPolish) {
-            val mutableCopy = if (croppedCutout.isMutable) {
-                croppedCutout
-            } else {
-                croppedCutout.copy(Bitmap.Config.ARGB_8888, true) ?: croppedCutout
-            }
-            applyStudioLightingPolish(mutableCopy)
-            mutableCopy
-        } else {
-            croppedCutout
-        }
-
-        val pngBytes = encodePngBytes(finalBitmap)
+        val pngBytes = encodePngBytes(croppedCutout)
         FileOutputStream(cutoutFile).use { out ->
             out.write(pngBytes)
             out.flush()
         }
 
+        val taggingPayload = buildTaggingPayload(
+            cutout = croppedCutout,
+            original = if (usedSegmentation) alignedOriginal else null
+        )
+
         // Release intermediate bitmaps promptly to avoid heap pressure during batch imports
-        val toRecycle = linkedSetOf(finalBitmap, croppedCutout, alignedOriginal, segmented, resized)
+        val toRecycle = linkedSetOf(croppedCutout, alignedOriginal, segmented, resized)
         for (bmp in toRecycle) {
             if (bmp != null && !bmp.isRecycled) {
                 bmp.recycle()
@@ -190,6 +313,7 @@ class GarmentImageProcessor(private val context: Context) {
             cutoutPath = cutoutFile.absolutePath,
             originalPath = originalFile.absolutePath,
             cutoutPngBytes = pngBytes,
+            taggingPayload = taggingPayload,
             usedSegmentation = usedSegmentation
         )
     }
@@ -349,69 +473,57 @@ class GarmentImageProcessor(private val context: Context) {
         return Rect(bounds[0], bounds[1], bounds[2], bounds[3])
     }
 
-    /**
-     * Applies gentle gray-world white balance (blended at 30%), exposure lift for dark photos,
-     * and mild contrast polish strictly to opaque garment pixels while preserving transparency.
-     */
-    private fun applyStudioLightingPolish(bitmap: Bitmap) {
+    private fun buildTaggingPayload(
+        cutout: Bitmap,
+        original: Bitmap?
+    ): GarmentTaggingPayload {
+        val colorTelemetry = extractColorTelemetry(cutout)
+        val cutoutOnGrey = compositeOntoNeutralGrey(cutout, TAGGING_MAX_DIMENSION_PX)
+        val cutoutJpegBytes = encodeJpegBytes(cutoutOnGrey, TAGGING_CUTOUT_JPEG_QUALITY)
+        if (!cutoutOnGrey.isRecycled) cutoutOnGrey.recycle()
+
+        val originalJpegBytes = original?.let { orig ->
+            val resizedOrig = resizeToMaxDimension(orig, TAGGING_MAX_DIMENSION_PX)
+            val bytes = encodeJpegBytes(resizedOrig, TAGGING_ORIGINAL_JPEG_QUALITY)
+            if (resizedOrig !== orig && !resizedOrig.isRecycled) {
+                resizedOrig.recycle()
+            }
+            bytes
+        }
+
+        return GarmentTaggingPayload(
+            cutoutOnGreyJpegBytes = cutoutJpegBytes,
+            originalJpegBytes = originalJpegBytes,
+            colorTelemetry = colorTelemetry
+        )
+    }
+
+    private fun extractColorTelemetry(bitmap: Bitmap): GarmentColorTelemetry? {
         val width = bitmap.width
         val height = bitmap.height
+        if (width <= 0 || height <= 0) return null
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        return analyzeArgbColorTelemetry(pixels, width, height)
+    }
 
-        var sumR = 0L
-        var sumG = 0L
-        var sumB = 0L
-        var sumLuma = 0.0
-        var count = 0L
+    private fun compositeOntoNeutralGrey(source: Bitmap, maxDim: Int): Bitmap {
+        val (targetW, targetH) = computeScaledDimensions(source.width, source.height, maxDim)
+        val w = targetW.coerceAtLeast(1)
+        val h = targetH.coerceAtLeast(1)
+        val canvasBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+        canvas.drawColor(TAGGING_NEUTRAL_GREY_BG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, null, Rect(0, 0, w, h), paint)
+        return canvasBitmap
+    }
 
-        for (pixel in pixels) {
-            if (Color.alpha(pixel) > 180) {
-                val r = Color.red(pixel)
-                val g = Color.green(pixel)
-                val b = Color.blue(pixel)
-                sumR += r
-                sumG += g
-                sumB += b
-                sumLuma += 0.299 * r + 0.587 * g + 0.114 * b
-                count++
-            }
+    private fun encodeJpegBytes(bitmap: Bitmap, quality: Int): ByteArray {
+        return ByteArrayOutputStream().use { baos ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            baos.toByteArray()
         }
-        if (count < 64L) return
-
-        val avgR = (sumR.toDouble() / count).coerceAtLeast(1.0)
-        val avgG = (sumG.toDouble() / count).coerceAtLeast(1.0)
-        val avgB = (sumB.toDouble() / count).coerceAtLeast(1.0)
-        val avgGray = (avgR + avgG + avgB) / 3.0
-
-        // Blend gray-world gains at 30% so vivid garment colors stay true while yellow casts soften
-        val wbR = (1.0 + 0.30 * ((avgGray / avgR) - 1.0)).coerceIn(0.85, 1.18)
-        val wbG = (1.0 + 0.30 * ((avgGray / avgG) - 1.0)).coerceIn(0.85, 1.18)
-        val wbB = (1.0 + 0.30 * ((avgGray / avgB) - 1.0)).coerceIn(0.85, 1.18)
-
-        val avgLuma = sumLuma / count
-        val exposureGain = if (avgLuma < 115.0) {
-            (1.0 + ((115.0 - avgLuma) / 255.0) * 0.45).coerceIn(1.0, 1.24)
-        } else {
-            1.0
-        }
-        val contrastFactor = 1.05
-
-        for (i in pixels.indices) {
-            val pixel = pixels[i]
-            val a = Color.alpha(pixel)
-            if (a <= 180) continue
-
-            val nr = (((Color.red(pixel) * wbR * exposureGain) - 128.0) * contrastFactor + 128.0)
-                .roundToInt().coerceIn(0, 255)
-            val ng = (((Color.green(pixel) * wbG * exposureGain) - 128.0) * contrastFactor + 128.0)
-                .roundToInt().coerceIn(0, 255)
-            val nb = (((Color.blue(pixel) * wbB * exposureGain) - 128.0) * contrastFactor + 128.0)
-                .roundToInt().coerceIn(0, 255)
-
-            pixels[i] = Color.argb(a, nr, ng, nb)
-        }
-        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     }
 
     private fun loadAndResizeBitmap(uri: Uri): Bitmap? {
@@ -541,9 +653,252 @@ class GarmentImageProcessor(private val context: Context) {
 
     companion object {
         const val MAX_DIMENSION_PX = 1024
+        private const val TAGGING_MAX_DIMENSION_PX = 768
+        private const val TAGGING_CUTOUT_JPEG_QUALITY = 92
+        private const val TAGGING_ORIGINAL_JPEG_QUALITY = 88
+        // Neutral mid-grey (#C8CCD0) provides crisp contrast for both white/cream and black/navy garments.
+        private val TAGGING_NEUTRAL_GREY_BG = (0xFF shl 24) or (200 shl 16) or (204 shl 8) or 208
         internal const val CUTOUT_PADDING_PX = 36
         internal const val ALPHA_THRESHOLD = 20
         private const val MIN_FOREGROUND_COVERAGE = 0.015
+
+        private class ColorBin {
+            var count: Int = 0
+            var sumR: Long = 0L
+            var sumG: Long = 0L
+            var sumB: Long = 0L
+
+            fun add(r: Int, g: Int, b: Int) {
+                count++
+                sumR += r
+                sumG += g
+                sumB += b
+            }
+
+            fun meanR(): Double = sumR.toDouble() / count.coerceAtLeast(1)
+            fun meanG(): Double = sumG.toDouble() / count.coerceAtLeast(1)
+            fun meanB(): Double = sumB.toDouble() / count.coerceAtLeast(1)
+        }
+
+        private fun rgbDistance(r1: Double, g1: Double, b1: Double, r2: Double, g2: Double, b2: Double): Double {
+            val dr = r1 - r2
+            val dg = g1 - g2
+            val db = b1 - b2
+            return sqrt(dr * dr + dg * dg + db * db)
+        }
+
+        private fun formatHexRgb(r: Int, g: Int, b: Int): String =
+            String.format(Locale.US, "#%02X%02X%02X", r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+
+        internal fun analyzeArgbColorTelemetry(
+            argbPixels: IntArray,
+            width: Int,
+            height: Int
+        ): GarmentColorTelemetry? {
+            if (width <= 0 || height <= 0 || argbPixels.size < width * height) return null
+            val step = max(1, min(width, height) / 72)
+
+            fun pixelAlpha(x: Int, y: Int): Int = (argbPixels[y * width + x] ushr 24) and 0xFF
+
+            val interiorSamples = ArrayList<Int>()
+            val allOpaqueSamples = ArrayList<Int>()
+
+            for (y in 0 until height step step) {
+                for (x in 0 until width step step) {
+                    val px = argbPixels[y * width + x]
+                    val a = (px ushr 24) and 0xFF
+                    if (a < 240) continue
+                    allOpaqueSamples.add(px)
+
+                    if (a >= 245) {
+                        val upOk = (y - step < 0) || pixelAlpha(x, y - step) >= 240
+                        val downOk = (y + step >= height) || pixelAlpha(x, y + step) >= 240
+                        val leftOk = (x - step < 0) || pixelAlpha(x - step, y) >= 240
+                        val rightOk = (x + step >= width) || pixelAlpha(x + step, y) >= 240
+                        if (upOk && downOk && leftOk && rightOk) {
+                            interiorSamples.add(px)
+                        }
+                    }
+                }
+            }
+
+            val samples = if (interiorSamples.size >= 40) interiorSamples else allOpaqueSamples
+            if (samples.isEmpty()) return null
+
+            val bins = HashMap<Int, ColorBin>()
+            for (px in samples) {
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val key = ((r / 16) shl 8) or ((g / 16) shl 4) or (b / 16)
+                val bin = bins.getOrPut(key) { ColorBin() }
+                bin.add(r, g, b)
+            }
+
+            val seedPrimary = bins.values.maxByOrNull { it.count } ?: return null
+            val pSeedR = seedPrimary.meanR()
+            val pSeedG = seedPrimary.meanG()
+            val pSeedB = seedPrimary.meanB()
+
+            val remainingBins = ArrayList<ColorBin>()
+            var pCount = 0
+            var pSumR = 0L
+            var pSumG = 0L
+            var pSumB = 0L
+
+            for (bin in bins.values) {
+                val dist = rgbDistance(bin.meanR(), bin.meanG(), bin.meanB(), pSeedR, pSeedG, pSeedB)
+                if (dist <= 30.0) {
+                    pCount += bin.count
+                    pSumR += bin.sumR
+                    pSumG += bin.sumG
+                    pSumB += bin.sumB
+                } else {
+                    remainingBins.add(bin)
+                }
+            }
+
+            if (pCount == 0) return null
+            val primaryR = (pSumR.toDouble() / pCount).roundToInt().coerceIn(0, 255)
+            val primaryG = (pSumG.toDouble() / pCount).roundToInt().coerceIn(0, 255)
+            val primaryB = (pSumB.toDouble() / pCount).roundToInt().coerceIn(0, 255)
+            val primaryCoverage = ((pCount.toDouble() / samples.size.toDouble()) * 100.0).roundToInt().coerceIn(1, 100)
+
+            var secondaryHex: String? = null
+            var secondaryCoverage = 0
+            var secondarySummary: String? = null
+
+            val seedSecondary = remainingBins.maxByOrNull { it.count }
+            if (seedSecondary != null) {
+                val sSeedR = seedSecondary.meanR()
+                val sSeedG = seedSecondary.meanG()
+                val sSeedB = seedSecondary.meanB()
+                var sCount = 0
+                var sSumR = 0L
+                var sSumG = 0L
+                var sSumB = 0L
+                for (bin in remainingBins) {
+                    if (rgbDistance(bin.meanR(), bin.meanG(), bin.meanB(), sSeedR, sSeedG, sSeedB) <= 30.0) {
+                        sCount += bin.count
+                        sSumR += bin.sumR
+                        sSumG += bin.sumG
+                        sSumB += bin.sumB
+                    }
+                }
+                val sCov = ((sCount.toDouble() / samples.size.toDouble()) * 100.0).roundToInt()
+                if (sCount > 0 && sCov >= 12) {
+                    val secR = (sSumR.toDouble() / sCount).roundToInt().coerceIn(0, 255)
+                    val secG = (sSumG.toDouble() / sCount).roundToInt().coerceIn(0, 255)
+                    val secB = (sSumB.toDouble() / sCount).roundToInt().coerceIn(0, 255)
+                    val secDist = rgbDistance(
+                        primaryR.toDouble(), primaryG.toDouble(), primaryB.toDouble(),
+                        secR.toDouble(), secG.toDouble(), secB.toDouble()
+                    )
+                    if (secDist >= 42.0) {
+                        secondaryHex = formatHexRgb(secR, secG, secB)
+                        secondaryCoverage = sCov
+                        secondarySummary = describeRgbTone(secR, secG, secB)
+                    }
+                }
+            }
+
+            return GarmentColorTelemetry(
+                primaryHex = formatHexRgb(primaryR, primaryG, primaryB),
+                primaryR = primaryR,
+                primaryG = primaryG,
+                primaryB = primaryB,
+                primaryCoveragePct = primaryCoverage,
+                primarySummary = describeRgbTone(primaryR, primaryG, primaryB),
+                secondaryHex = secondaryHex,
+                secondaryCoveragePct = secondaryCoverage,
+                secondarySummary = secondarySummary
+            )
+        }
+
+        internal fun describeRgbTone(r: Int, g: Int, b: Int): String {
+            val rf = r.coerceIn(0, 255) / 255.0
+            val gf = g.coerceIn(0, 255) / 255.0
+            val bf = b.coerceIn(0, 255) / 255.0
+            val maxC = max(rf, max(gf, bf))
+            val minC = min(rf, min(gf, bf))
+            val delta = maxC - minC
+
+            val lumaPct = ((0.299 * r + 0.587 * g + 0.114 * b) / 2.55).roundToInt().coerceIn(0, 100)
+            val satPct = if (maxC <= 0.0) 0 else ((delta / maxC) * 100.0).roundToInt().coerceIn(0, 100)
+            val hue = when {
+                delta < 1e-6 -> 0.0
+                maxC == rf -> 60.0 * (((gf - bf) / delta) % 6.0)
+                maxC == gf -> 60.0 * (((bf - rf) / delta) + 2.0)
+                else -> 60.0 * (((rf - gf) / delta) + 4.0)
+            }.let { if (it < 0.0) it + 360.0 else it }
+
+            val rMinusB = r - b
+            val baseDescription = when {
+                lumaPct <= 16 -> when {
+                    satPct < 14 && abs(r - b) < 10 && abs(g - b) < 10 -> "near-black neutral"
+                    b > r && b >= g -> "very dark cool navy/blue undertone (B>R)"
+                    r > b + 6 && g >= b -> "very dark espresso/brown undertone (R>B)"
+                    g >= r && g > b -> "very dark forest/olive green undertone"
+                    else -> "very dark tinted shade"
+                }
+                lumaPct >= 86 -> when {
+                    satPct <= 4 && abs(r - b) <= 6 -> "crisp white neutral"
+                    r > b + 6 -> "warm off-white / cream / ecru undertone (R>B)"
+                    b > r + 6 -> "cool ice/light-blue white undertone"
+                    else -> "soft off-white neutral"
+                }
+                satPct <= 24 -> when {
+                    r > b + 8 && r >= g && g >= b -> {
+                        if (lumaPct >= 66) {
+                            "warm stone / sand / greige undertone (R>G>B, R-B=+$rMinusB)"
+                        } else {
+                            "warm grey-brown / taupe / greige undertone (R>G>B, R-B=+$rMinusB)"
+                        }
+                    }
+                    b > r + 8 -> "cool slate / blue-grey undertone (B>R)"
+                    g > r + 5 && g > b + 5 -> "muted sage / grey-green undertone"
+                    else -> "neutral ${
+                        when {
+                            lumaPct < 36 -> "charcoal / dark grey"
+                            lumaPct < 68 -> "medium grey"
+                            else -> "light grey"
+                        }
+                    }"
+                }
+                else -> when {
+                    hue < 18.0 || hue >= 340.0 -> when {
+                        lumaPct < 32 -> "burgundy / maroon family"
+                        lumaPct >= 68 -> "blush / dusty pink family"
+                        else -> "red / rust / terracotta family"
+                    }
+                    hue < 48.0 -> when {
+                        lumaPct < 32 -> "brown / espresso family"
+                        lumaPct >= 68 -> "beige / sand / cream family"
+                        else -> "camel / tan / rust-brown family"
+                    }
+                    hue < 75.0 -> when {
+                        lumaPct < 42 -> "olive / dark khaki family"
+                        else -> "khaki / mustard family"
+                    }
+                    hue < 165.0 -> when {
+                        lumaPct < 32 -> "forest / dark green family"
+                        satPct < 40 -> "sage / muted green family"
+                        else -> "green family"
+                    }
+                    hue < 255.0 -> when {
+                        lumaPct < 30 -> "navy / dark denim blue family"
+                        lumaPct >= 68 -> "sky / light blue family"
+                        else -> "denim / blue / teal family"
+                    }
+                    else -> when {
+                        lumaPct < 36 -> "plum / dark purple family"
+                        lumaPct >= 68 -> "lavender / mauve family"
+                        else -> "purple / berry family"
+                    }
+                }
+            }
+            return "$baseDescription (lightness $lumaPct%, sat $satPct%)"
+        }
 
         internal fun computeBoundingRect(
             alphaGrid: IntArray,

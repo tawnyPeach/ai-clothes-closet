@@ -70,10 +70,7 @@ class ImportGarmentsUseCase(
                         isRunning = true
                     )
                 )
-                val processed = imageProcessor.processGarmentUri(
-                    uri = uri,
-                    applyStudioPolish = settings.studioPolishEnabled
-                )
+                val processed = imageProcessor.processGarmentUri(uri = uri)
                 processedCutoutPath = processed.cutoutPath
                 processedOriginalPath = processed.originalPath
 
@@ -91,8 +88,11 @@ class ImportGarmentsUseCase(
                 val tags = geminiStylistService.analyzeGarmentImage(
                     apiKey = settings.geminiApiKey,
                     model = settings.selectedModel,
-                    imageBytes = processed.cutoutPngBytes,
-                    mimeType = "image/png",
+                    imageBytes = processed.taggingPayload.cutoutOnGreyJpegBytes,
+                    mimeType = "image/jpeg",
+                    referenceImageBytes = processed.taggingPayload.originalJpegBytes,
+                    referenceMimeType = "image/jpeg",
+                    colorTelemetryHint = processed.taggingPayload.colorTelemetry?.formatForPrompt(),
                     onRetry = { attempt, waitMs ->
                         onProgress(
                             BatchImportProgress(

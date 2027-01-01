@@ -1,12 +1,18 @@
-# AI Closet (v2.1) — Offline-First Native Android Wardrobe & Stylist
+# AI Closet (v2.1.1) — Offline-First Native Android Wardrobe & Stylist
 
 A complete, offline-first native Android AI Clothes Closet app built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room v3 (KSP)**, **WorkManager**, **Jetpack Glance Widgets**, **DataStore**, **ML Kit Subject Segmentation**, **Open-Meteo Weather & Geocoding**, and the **Gemini Developer REST API** (BYOK — no backend server required).
 
 All photos, transparent cutouts, wardrobe history, wear logs, and API settings stay strictly local on your device.
 
+## What's New in v2.1.1 (True-Color Accuracy Fix)
+- **Zero Pixel Color Editing:** Completely removed the v2.1.0 gray-world white-balance and dark-garment exposure boost so your original and Gemini/Nano Banana studio photos keep **100% untouched colors** (Studio Grey Cards is purely a UI display backdrop).
+- **Neutral-Grey Dual-Image + Pixel Telemetry Tagging (`temperature = 0.0`):** Sends each unmodified cutout flattened onto a neutral `#C8CCD0` mid-grey JPEG plus the unmodified original photo for lighting context, along with on-device interior-pixel RGB/undertone measurements and a nuanced fashion color prompt (distinguishing *Taupe, Greige, Warm Grey, Slate, Charcoal, Cream, Beige, Camel, Navy, Olive, Sage, Burgundy*, etc.).
+- **Bulk Re-Tag AI & Original Color Restore:** Long-press any cards in Closet and tap **Re-Tag** to restore exact RGB pixels from `originalImagePath` (fixing any previously washed-out v2.1.0 cutouts) and re-tag colors sequentially with Gemini.
+- **1-Tap Fashion Color Swatches:** Pick nuanced shades right inside `GarmentEditSheet` — updates both `primaryColor` and the matching color word in the item's title.
+
 ## What's New in v2.1
 - **Lifetime Wear Count (Bug Fix):** Added `totalWearCount` via zero-data-loss Room `MIGRATION_2_3`. Tapping **Did Laundry** resets `wearCount` (since wash) without wiping **Cost-Per-Wear**, **Most Worn**, or **Needs Rotation** stats.
-- **Free On-Device Studio Look:** Neutral studio grey garment stages (`#ECEEF0` light / `#242629` dark) with soft contact shadows plus optional gentle on-device white-balance & exposure polish strictly on opaque garment pixels.
+- **Free On-Device Studio Look:** Neutral studio grey garment stages (`#ECEEF0` light / `#242629` dark) with soft contact shadows (zero color distortion on cutouts).
 - **Aligned Cutout Touch-Up (Bug Fix):** Cutout and original photo are cropped with the exact same foreground bounding box (`36px` margin). `CutoutBrushDialog` locks to the cutout aspect ratio with a transparency checkerboard and includes a **Re-align** button for older v1/v2 garments.
 - **Offline Manual Add, Attach/Replace Photo & Copy Studio Prompt:** Add items 100% offline with zero API key needed, attach or replace photos (e.g., turning Gap Analyzer wishlist items into real pieces), or copy a tailored e-commerce studio prompt in 1 tap.
 - **Background-Safe Batch Imports (`WorkManager`):** Multi-photo gallery imports and multi-image shares (`ACTION_SEND_MULTIPLE`) are staged safely on disk and processed sequentially with notifications and a Cancel button.

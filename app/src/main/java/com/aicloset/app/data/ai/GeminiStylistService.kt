@@ -79,7 +79,10 @@ class GeminiStylistService(
         apiKey: String,
         model: String,
         imageBytes: ByteArray,
-        mimeType: String = "image/png",
+        mimeType: String = "image/jpeg",
+        referenceImageBytes: ByteArray? = null,
+        referenceMimeType: String = "image/jpeg",
+        colorTelemetryHint: String? = null,
         onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
     ): GarmentTagResult = withContext(Dispatchers.IO) {
         val trimmedKey = apiKey.trim()
@@ -88,6 +91,35 @@ class GeminiStylistService(
         val selectedModel = SupportedGeminiModels.normalize(model)
         val encodedImage = Base64.getEncoder().encodeToString(imageBytes)
 
+        val parts = buildList {
+            add(
+                GeminiPartDto(
+                    text = buildTaggingPrompt(
+                        hasReferenceImage = referenceImageBytes != null,
+                        colorTelemetryHint = colorTelemetryHint
+                    )
+                )
+            )
+            add(
+                GeminiPartDto(
+                    inlineData = GeminiBlobDto(
+                        mimeType = mimeType,
+                        data = encodedImage
+                    )
+                )
+            )
+            if (referenceImageBytes != null) {
+                add(
+                    GeminiPartDto(
+                        inlineData = GeminiBlobDto(
+                            mimeType = referenceMimeType,
+                            data = Base64.getEncoder().encodeToString(referenceImageBytes)
+                        )
+                    )
+                )
+            }
+        }
+
         val request = GeminiGenerateContentRequest(
             systemInstruction = GeminiContentDto(
                 parts = listOf(GeminiPartDto(text = TAGGING_SYSTEM_INSTRUCTION))
@@ -95,19 +127,11 @@ class GeminiStylistService(
             contents = listOf(
                 GeminiContentDto(
                     role = "user",
-                    parts = listOf(
-                        GeminiPartDto(text = TAGGING_PROMPT),
-                        GeminiPartDto(
-                            inlineData = GeminiBlobDto(
-                                mimeType = mimeType,
-                                data = encodedImage
-                            )
-                        )
-                    )
+                    parts = parts
                 )
             ),
             generationConfig = GeminiGenerationConfigDto(
-                temperature = 0.2,
+                temperature = 0.0,
                 responseMimeType = "application/json",
                 responseSchema = GARMENT_TAG_SCHEMA
             )
@@ -390,9 +414,12 @@ class GeminiStylistService(
         apiKey: String,
         model: String,
         imageBytes: ByteArray,
-        mimeType: String = "image/png",
+        mimeType: String = "image/jpeg",
         existingGarments: List<GarmentEntity>,
         styleProfileSummary: String = "",
+        referenceImageBytes: ByteArray? = null,
+        referenceMimeType: String = "image/jpeg",
+        colorTelemetryHint: String? = null,
         onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
     ): PurchaseEvaluationResult = withContext(Dispatchers.IO) {
         val trimmedKey = apiKey.trim()
@@ -403,7 +430,14 @@ class GeminiStylistService(
         val encodedImage = Base64.getEncoder().encodeToString(imageBytes)
 
         val prompt = buildString {
-            appendLine("The user is thinking about buying the garment shown in this image. Compare it carefully against their existing wardrobe below and give an honest Should I Buy This? verdict.")
+            appendLine("The user is thinking about buying the garment shown in Image 1 (isolated on a neutral mid-grey #C8CCD0 reference backdrop). Compare it carefully against their existing wardrobe below and give an honest Should I Buy This? verdict.")
+            if (referenceImageBytes != null) {
+                appendLine("Image 2 is the unmodified original photo — use it only to read room/lighting context for accurate color constancy.")
+            }
+            if (!colorTelemetryHint.isNullOrBlank()) {
+                appendLine()
+                appendLine("On-device pixel color measurement of the unmodified garment: $colorTelemetryHint")
+            }
             if (styleProfileSummary.isNotBlank()) {
                 appendLine()
                 appendLine("Personal style memory:\n$styleProfileSummary")
@@ -417,7 +451,22 @@ class GeminiStylistService(
             appendLine("- Set duplicateWarning=true and list overlapping IDs in similarItemIds if they already own something very similar.")
             appendLine("- List existing IDs that pair cleanly with this candidate in matchingItemIds.")
             appendLine("- Only use garment IDs that exist in the inventory above.")
-            appendLine("- Fill detectedItem accurately so the user can save it straight to Wishlist or Closet.")
+            appendLine("- Fill detectedItem accurately using nuanced fashion color names (e.g., Taupe, Greige, Warm Grey, Charcoal, Cream, Beige, Camel, Navy, Olive, Sage, Burgundy — do not flatten warm grey-brown to plain Grey).")
+        }
+
+        val parts = buildList {
+            add(GeminiPartDto(text = prompt))
+            add(GeminiPartDto(inlineData = GeminiBlobDto(mimeType = mimeType, data = encodedImage)))
+            if (referenceImageBytes != null) {
+                add(
+                    GeminiPartDto(
+                        inlineData = GeminiBlobDto(
+                            mimeType = referenceMimeType,
+                            data = Base64.getEncoder().encodeToString(referenceImageBytes)
+                        )
+                    )
+                )
+            }
         }
 
         val request = GeminiGenerateContentRequest(
@@ -427,14 +476,11 @@ class GeminiStylistService(
             contents = listOf(
                 GeminiContentDto(
                     role = "user",
-                    parts = listOf(
-                        GeminiPartDto(text = prompt),
-                        GeminiPartDto(inlineData = GeminiBlobDto(mimeType = mimeType, data = encodedImage))
-                    )
+                    parts = parts
                 )
             ),
             generationConfig = GeminiGenerationConfigDto(
-                temperature = 0.3,
+                temperature = 0.2,
                 responseMimeType = "application/json",
                 responseSchema = PURCHASE_EVAL_SCHEMA
             )
@@ -531,20 +577,48 @@ class GeminiStylistService(
         }
 
         private const val TAGGING_SYSTEM_INSTRUCTION =
-            "You are a precise fashion cataloging assistant. Inspect a single garment photo and return only valid JSON matching the provided schema."
+            "You are a precise fashion cataloging assistant and color specialist. Inspect garment photos carefully, preserve nuanced fashion undertones (such as Taupe, Greige, Warm Grey, Slate, Charcoal, Cream, Beige, Navy, Olive, Sage), and return only valid JSON matching the provided schema."
 
-        private val TAGGING_PROMPT = """
-            Analyze the garment in this image and extract accurate wardrobe metadata:
-            - name: concise descriptive title (e.g., "Olive Cotton Overshirt", "White Leather Sneakers").
-            - category: one of TOP, BOTTOM, OUTERWEAR, SHOES, ACCESSORY.
-            - subcategory: specific lowercase garment type (e.g., "t-shirt", "jeans", "overshirt", "sneakers", "hoodie", "loafers", "cap").
-            - primaryColor: main visible color name (e.g., "Olive", "Navy", "Off-White", "Charcoal").
-            - secondaryColor: secondary accent/pattern color if prominent, otherwise null.
-            - material: best estimate of primary fabric/material (e.g., "Cotton", "Denim", "Wool", "Leather", "Linen").
-            - formality: one of CASUAL, SMART_CASUAL, FORMAL, SPORT.
-            - seasons: list of applicable seasons from SPRING, SUMMER, AUTUMN, WINTER.
-            - fit: one of SLIM, REGULAR, RELAXED, OVERSIZED.
-        """.trimIndent()
+        internal fun buildTaggingPrompt(
+            hasReferenceImage: Boolean,
+            colorTelemetryHint: String?
+        ): String = buildString {
+            appendLine("Analyze the garment and extract accurate wardrobe metadata.")
+            appendLine()
+            if (hasReferenceImage) {
+                appendLine("Images provided:")
+                appendLine("- Image 1: Unmodified garment cutout placed on a neutral mid-grey (#C8CCD0) reference backdrop. Compare the garment directly against this neutral grey to read its true undertone.")
+                appendLine("- Image 2: Unmodified original photo. Use it ONLY to judge room/ambient lighting temperature (color constancy) so warm yellow indoor bulbs or cool shade do not trick you.")
+            } else {
+                appendLine("Image provided:")
+                appendLine("- Image 1: Unmodified garment cutout placed on a neutral mid-grey (#C8CCD0) reference backdrop. Compare the garment directly against this neutral grey to read its true undertone.")
+            }
+            if (!colorTelemetryHint.isNullOrBlank()) {
+                appendLine()
+                appendLine("On-device pixel color measurement (measured directly from the unmodified interior fabric pixels):")
+                appendLine(colorTelemetryHint)
+                appendLine("Trust this measured warm/cool undertone when lighting looks neutral or studio-lit; adjust only if Image 2 clearly shows strong warm/cool ambient room tint.")
+            }
+            appendLine()
+            appendLine("Color accuracy rules (CRITICAL):")
+            appendLine("- Name the true, nuanced fashion color — DO NOT flatten subtle undertones down to plain \"Grey\", \"Brown\", \"Blue\", or \"White\".")
+            appendLine("- Greys & Neutrals: distinguish Black, Charcoal, Dark Grey, Heather Grey, Light Grey, Slate (cool blue-grey), and Taupe / Greige / Warm Grey / Stone (grey mixed with warm brown or beige undertone).")
+            appendLine("- Whites & Earth Tones: distinguish White, Off-White, Cream, Ecru, Beige, Sand, Khaki, Camel, Tan, Brown, Chocolate, Espresso.")
+            appendLine("- Blues & Greens: distinguish Navy, Dark Denim, Denim Blue, Blue, Light Blue, Dusty Blue, Olive, Sage, Forest Green, Teal.")
+            appendLine("- Warm & Accent Shades: distinguish Burgundy, Maroon, Red, Rust, Terracotta, Mustard, Blush, Dusty Pink, Plum, Lavender.")
+            appendLine("- Always keep the color adjective in `name` identical to `primaryColor` (e.g., \"Taupe Oversized Hoodie\", NOT \"Grey Oversized Hoodie\").")
+            appendLine()
+            appendLine("Fields to extract:")
+            appendLine("- name: concise descriptive title matching primaryColor (e.g., \"Taupe Cotton Hoodie\", \"Olive Cotton Overshirt\", \"White Leather Sneakers\").")
+            appendLine("- category: one of TOP, BOTTOM, OUTERWEAR, SHOES, ACCESSORY.")
+            appendLine("- subcategory: specific lowercase garment type (e.g., \"t-shirt\", \"jeans\", \"overshirt\", \"sneakers\", \"hoodie\", \"loafers\", \"cap\").")
+            appendLine("- primaryColor: exact nuanced main visible color name (e.g., \"Taupe\", \"Greige\", \"Warm Grey\", \"Charcoal\", \"Navy\", \"Off-White\", \"Olive\").")
+            appendLine("- secondaryColor: secondary accent/pattern color if prominent, otherwise null.")
+            appendLine("- material: best estimate of primary fabric/material (e.g., \"Cotton\", \"Denim\", \"Wool\", \"Leather\", \"Linen\").")
+            appendLine("- formality: one of CASUAL, SMART_CASUAL, FORMAL, SPORT.")
+            appendLine("- seasons: list of applicable seasons from SPRING, SUMMER, AUTUMN, WINTER.")
+            appendLine("- fit: one of SLIM, REGULAR, RELAXED, OVERSIZED.")
+        }.trim()
 
         private const val STYLIST_SYSTEM_INSTRUCTION =
             "You are a sharp personal wardrobe stylist. Always return valid JSON matching the schema with exactly 3 wearable outfit suggestions. Keep each reasoning to 2 concise sentences covering color harmony, weather fit, and layering."
@@ -563,10 +637,10 @@ class GeminiStylistService(
             put(
                 "properties",
                 buildJsonObject {
-                    put("name", stringSchema("Concise descriptive garment name, e.g. Olive Cotton Overshirt"))
+                    put("name", stringSchema("Concise descriptive garment name matching primaryColor, e.g. Taupe Cotton Hoodie"))
                     put("category", enumSchema(GarmentCategory.entries.map { it.name }, "Top-level garment category"))
                     put("subcategory", stringSchema("Specific lowercase type such as t-shirt, jeans, overshirt, sneakers"))
-                    put("primaryColor", stringSchema("Primary color of the garment"))
+                    put("primaryColor", stringSchema("Exact nuanced fashion color preserving undertones (e.g. Taupe, Greige, Warm Grey, Charcoal, Cream, Navy, Olive — avoid flattening to plain Grey)"))
                     put(
                         "secondaryColor",
                         buildJsonObject {

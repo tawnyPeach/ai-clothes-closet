@@ -362,7 +362,7 @@ fun GarmentEditSheet(
                 OutlinedButton(
                     onClick = { onRetagWithAi(garment) },
                     modifier = Modifier.weight(1f),
-                    enabled = !isRetagging && hasCutoutFile
+                    enabled = !isRetagging && (hasCutoutFile || hasOriginalFile)
                 ) {
                     if (isRetagging) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -480,6 +480,19 @@ fun GarmentEditSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            Text(
+                text = "Quick Color Swatches",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FashionColorSwatchRow(
+                selectedColor = primaryColor,
+                onSelectColor = { picked ->
+                    name = replaceColorInGarmentName(name, primaryColor, picked)
+                    primaryColor = picked
+                }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -721,7 +734,7 @@ fun GarmentEditSheet(
             onDismissRequest = { showPhotoSourceDialog = false },
             title = { Text(if (hasCutoutFile || hasOriginalFile) "Replace photo" else "Attach photo") },
             text = {
-                Text("Choose a new photo. On-device ML Kit cuts out the background and applies studio lighting polish.")
+                Text("Choose a new photo. On-device ML Kit cuts out the background while keeping your photo's exact original colors untouched.")
             },
             confirmButton = {
                 TextButton(
