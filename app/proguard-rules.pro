@@ -14,3 +14,16 @@
 -keepclasseswithmembers class com.aicloset.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# Room entities and database
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class com.aicloset.app.** { *; }
+
+# Ktor / OkHttp / Coroutines
+-dontwarn io.ktor.**
+-dontwarn org.slf4j.**
+-keep class io.ktor.** { *; }
+
+# Jetpack Glance widgets
+-keep class androidx.glance.** { *; }
+-keep class com.aicloset.app.widget.** { *; }

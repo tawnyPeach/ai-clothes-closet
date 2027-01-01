@@ -5,18 +5,75 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [GarmentEntity::class],
-    version = 1,
+    entities = [
+        GarmentEntity::class,
+        SavedOutfitEntity::class,
+        WearLogEntity::class,
+        StyleFeedbackEntity::class
+    ],
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(GarmentConverters::class)
 abstract class ClosetDatabase : RoomDatabase() {
     abstract fun garmentDao(): GarmentDao
+    abstract fun outfitHistoryDao(): OutfitHistoryDao
 
     companion object {
         private const val DB_NAME = "closet_database.db"
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `useOriginalImage` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `closetSection` TEXT NOT NULL DEFAULT 'ACTIVE'")
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `capsuleTag` TEXT")
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `brand` TEXT")
+                db.execSQL("ALTER TABLE `garments` ADD COLUMN `price` REAL")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_outfits` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `itemIds` TEXT NOT NULL,
+                        `reasoning` TEXT NOT NULL,
+                        `occasion` TEXT NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `canvasLayoutJson` TEXT,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `wear_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `dateEpochDay` INTEGER NOT NULL,
+                        `outfitName` TEXT NOT NULL,
+                        `itemIds` TEXT NOT NULL,
+                        `weatherSummary` TEXT,
+                        `loggedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `style_feedback` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `outfitName` TEXT NOT NULL,
+                        `itemIds` TEXT NOT NULL,
+                        `isPositive` INTEGER NOT NULL,
+                        `reason` TEXT,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         @Volatile
         private var instance: ClosetDatabase? = null
@@ -27,7 +84,10 @@ abstract class ClosetDatabase : RoomDatabase() {
                     context.applicationContext,
                     ClosetDatabase::class.java,
                     DB_NAME
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

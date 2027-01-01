@@ -76,6 +76,26 @@ enum class GarmentStatus(val displayName: String) {
     }
 }
 
+enum class ClosetSection(val displayName: String) {
+    ACTIVE("Active Closet"),
+    SEASONAL_STORAGE("Seasonal Box"),
+    WISHLIST("Wishlist");
+
+    companion object {
+        fun fromStringOrDefault(value: String?): ClosetSection {
+            val normalized = value?.trim()?.uppercase()?.replace("-", "_")?.replace(" ", "_")
+            return entries.firstOrNull { it.name == normalized } ?: ACTIVE
+        }
+    }
+}
+
+enum class ClosetSortOption(val displayName: String) {
+    NEWEST("Newest"),
+    MOST_WORN("Most Worn"),
+    LEAST_WORN("Least Worn"),
+    NAME_AZ("Name A–Z")
+}
+
 /**
  * Pure domain calculation for the next wear count and status when wearing a garment.
  */

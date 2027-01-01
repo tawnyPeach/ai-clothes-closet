@@ -1,7 +1,9 @@
 package com.aicloset.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.aicloset.app.domain.model.ClosetSection
 import com.aicloset.app.domain.model.GarmentStatus
 
 @Entity(tableName = "garments")
@@ -23,5 +25,15 @@ data class GarmentEntity(
     val wearCount: Int = 0,
     val maxWearsBeforeWash: Int,
     val lastWornAt: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0")
+    val useOriginalImage: Boolean = false,
+    @ColumnInfo(defaultValue = "'ACTIVE'")
+    val closetSection: String = ClosetSection.ACTIVE.name,
+    val capsuleTag: String? = null,
+    val brand: String? = null,
+    val price: Double? = null
 )
+
+fun GarmentEntity.displayImagePath(): String =
+    if (useOriginalImage && originalImagePath.isNotBlank()) originalImagePath else imagePath

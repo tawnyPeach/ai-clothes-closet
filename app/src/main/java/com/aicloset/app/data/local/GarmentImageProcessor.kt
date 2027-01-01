@@ -3,13 +3,22 @@ package com.aicloset.app.data.local
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import com.aicloset.app.domain.model.BrushMode
+import com.aicloset.app.domain.model.BrushStroke
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
@@ -113,6 +122,103 @@ class GarmentImageProcessor(private val context: Context) {
                 }
             }
         }
+    }
+
+    suspend fun readImageBytes(path: String): ByteArray = withContext(Dispatchers.IO) {
+        val file = File(path)
+        if (!file.exists()) throw IOException("Image file not found on device.")
+        file.readBytes()
+    }
+
+    suspend fun saveTouchedUpCutout(
+        originalPath: String,
+        existingCutoutPath: String,
+        strokes: List<BrushStroke>
+    ): String = withContext(Dispatchers.IO) {
+        val cutoutFile = File(existingCutoutPath)
+        val originalFile = File(originalPath)
+        val baseSource = if (cutoutFile.exists()) cutoutFile else originalFile
+        if (!baseSource.exists()) throw IOException("Garment image not found.")
+
+        val decodedCutout = BitmapFactory.decodeFile(
+            baseSource.absolutePath,
+            BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        ) ?: throw IOException("Unable to decode garment cutout for editing.")
+
+        val mutable = decodedCutout.copy(Bitmap.Config.ARGB_8888, true)
+        if (mutable !== decodedCutout && !decodedCutout.isRecycled) {
+            decodedCutout.recycle()
+        }
+
+        val width = mutable.width
+        val height = mutable.height
+        val canvas = Canvas(mutable)
+
+        val scaledOriginal: Bitmap? = if (
+            originalFile.exists() && strokes.any { it.mode == BrushMode.RESTORE }
+        ) {
+            val rawOrig = BitmapFactory.decodeFile(
+                originalFile.absolutePath,
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            )
+            if (rawOrig != null && (rawOrig.width != width || rawOrig.height != height)) {
+                val scaled = Bitmap.createScaledBitmap(rawOrig, width, height, true)
+                rawOrig.recycle()
+                scaled
+            } else {
+                rawOrig
+            }
+        } else {
+            null
+        }
+
+        val restoreShader = scaledOriginal?.let {
+            BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        val minDim = min(width, height).toFloat().coerceAtLeast(1f)
+
+        for (stroke in strokes) {
+            if (stroke.points.isEmpty()) continue
+            if (stroke.mode == BrushMode.RESTORE && restoreShader == null) continue
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = (stroke.radiusFraction * minDim * 2f).coerceAtLeast(4f)
+                if (stroke.mode == BrushMode.ERASE) {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                    color = Color.TRANSPARENT
+                } else {
+                    shader = restoreShader
+                }
+            }
+
+            if (stroke.points.size == 1) {
+                val (nx, ny) = stroke.points.first()
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(nx * width, ny * height, paint.strokeWidth / 2f, paint)
+            } else {
+                val path = Path()
+                val (startX, startY) = stroke.points.first()
+                path.moveTo(startX * width, startY * height)
+                for (i in 1 until stroke.points.size) {
+                    val (nx, ny) = stroke.points[i]
+                    path.lineTo(nx * width, ny * height)
+                }
+                canvas.drawPath(path, paint)
+            }
+        }
+
+        val newCutoutFile = File(garmentsDir, "cutout_${UUID.randomUUID()}.png")
+        savePng(mutable, newCutoutFile)
+        mutable.recycle()
+        scaledOriginal?.recycle()
+
+        // Delete old cutout so Coil cache keys update cleanly to the new filename.
+        if (cutoutFile.exists() && cutoutFile.absolutePath != originalFile.absolutePath) {
+            runCatching { cutoutFile.delete() }
+        }
+        newCutoutFile.absolutePath
     }
 
     private suspend fun runSubjectSegmentation(bitmap: Bitmap): Bitmap? {

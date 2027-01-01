@@ -42,3 +42,36 @@ data class DailyWeatherDto(
     @SerialName("precipitation_probability_max")
     val precipitationProbabilityMax: List<Int?> = emptyList()
 )
+
+@Serializable
+data class GeocodingResponseDto(
+    val results: List<GeocodingCityDto> = emptyList()
+)
+
+@Serializable
+data class GeocodingCityDto(
+    val name: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val country: String? = null,
+    val admin1: String? = null
+)
+
+@Serializable
+data class MultiDayOpenMeteoResponse(
+    val timezone: String? = null,
+    val daily: MultiDayDailyDto? = null
+)
+
+@Serializable
+data class MultiDayDailyDto(
+    val time: List<String> = emptyList(),
+    @SerialName("weather_code")
+    val weatherCode: List<Int?> = emptyList(),
+    @SerialName("temperature_2m_max")
+    val temperature2mMax: List<Double?> = emptyList(),
+    @SerialName("temperature_2m_min")
+    val temperature2mMin: List<Double?> = emptyList(),
+    @SerialName("precipitation_probability_max")
+    val precipitationProbabilityMax: List<Int?> = emptyList()
+)

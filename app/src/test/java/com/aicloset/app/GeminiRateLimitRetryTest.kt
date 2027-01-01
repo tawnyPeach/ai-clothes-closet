@@ -138,4 +138,89 @@ class GeminiRateLimitRetryTest {
         assertEquals(401, ex401.code)
         assertTrue(GeminiStylistService.isAuthError(ex401))
     }
+
+    @Test
+    fun parseWardrobeAnalysis_clampsScoreFiltersInvalidIdsAndNormalizesPriority() {
+        val raw = """
+            ```json
+            {
+              "wardrobeScore": 140,
+              "styleSummary": "Clean casual rotation.",
+              "strengths": ["Strong neutrals"],
+              "missingEssentials": [
+                {
+                  "title": "Navy Blazer",
+                  "category": "outerwear",
+                  "priority": "urgent",
+                  "colorSuggestion": "Navy",
+                  "whyNeeded": "Elevates smart casual looks.",
+                  "pairsWellWithIds": [1, 999, 2, 1]
+                }
+              ],
+              "overrepresentedAreas": ["White tees"],
+              "seasonalNotes": "Light on winter knits."
+            }
+            ```
+        """.trimIndent()
+
+        val result = GeminiStylistService.parseWardrobeAnalysis(raw, validIds = setOf(1L, 2L))
+        assertEquals(100, result.wardrobeScore)
+        assertEquals(1, result.missingEssentials.size)
+        assertEquals("OUTERWEAR", result.missingEssentials[0].category)
+        assertEquals("MEDIUM", result.missingEssentials[0].priority)
+        assertEquals(listOf(1L, 2L), result.missingEssentials[0].pairsWellWithIds)
+    }
+
+    @Test
+    fun parsePurchaseEvaluation_normalizesVerdictClampsScoreAndFiltersIds() {
+        val raw = """
+            {
+              "verdict": "buy",
+              "compatibilityScore": -10,
+              "duplicateWarning": false,
+              "similarItemIds": [99],
+              "matchingItemIds": [3, 4, 888],
+              "estimatedNewOutfits": 5,
+              "reasoning": "Fills a key footwear gap.",
+              "detectedItem": {
+                "name": "Brown Leather Loafers",
+                "category": "shoes",
+                "subcategory": "Loafers",
+                "primaryColor": "Brown",
+                "material": "Leather",
+                "formality": "smart casual",
+                "seasons": ["spring", "fall"],
+                "fit": "regular"
+              }
+            }
+        """.trimIndent()
+
+        val result = GeminiStylistService.parsePurchaseEvaluation(raw, validIds = setOf(3L, 4L))
+        assertEquals("BUY", result.verdict)
+        assertEquals(0, result.compatibilityScore)
+        assertEquals(emptyList<Long>(), result.similarItemIds)
+        assertEquals(listOf(3L, 4L), result.matchingItemIds)
+        assertEquals("SHOES", result.detectedItem.category)
+        assertEquals("SMART_CASUAL", result.detectedItem.formality)
+    }
+
+    @Test
+    fun parsePackingList_deduplicatesAndFiltersIdsAcrossDays() {
+        val raw = """
+            {
+              "summary": "Compact 2-day capsule.",
+              "packedItemIds": [1, 77],
+              "dayPlans": [
+                { "dayLabel": "Day 1", "outfitName": "Arrival", "itemIds": [1, 2, 999] },
+                { "dayLabel": "Day 2", "outfitName": "Explore", "itemIds": [2, 3] }
+              ],
+              "packingTips": ["Roll knits", "  "]
+            }
+        """.trimIndent()
+
+        val result = GeminiStylistService.parsePackingList(raw, validIds = setOf(1L, 2L, 3L))
+        assertEquals(listOf(1L, 2L, 3L), result.packedItemIds)
+        assertEquals(listOf(1L, 2L), result.dayPlans[0].itemIds)
+        assertEquals(listOf("Roll knits"), result.packingTips)
+    }
 }

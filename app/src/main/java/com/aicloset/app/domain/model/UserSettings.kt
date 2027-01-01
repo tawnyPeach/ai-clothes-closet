@@ -40,6 +40,7 @@ object DefaultLocations {
 
     val presets: List<LocationPreset> = listOf(
         LocationPreset("Casablanca", 33.5731, -7.5898),
+        LocationPreset("Marrakesh", 31.6342, -7.9999),
         LocationPreset("Rabat", 34.0209, -6.8416),
         LocationPreset("Paris", 48.8566, 2.3522),
         LocationPreset("London", 51.5072, -0.1276),
@@ -47,10 +48,16 @@ object DefaultLocations {
     )
 }
 
+object SupportedCurrencies {
+    val options: List<String> = listOf("MAD", "$", "€", "£")
+}
+
 data class UserSettings(
     val geminiApiKey: String = "",
     val selectedModel: String = SupportedGeminiModels.GEMINI_3_5_FLASH_LITE,
     val cityName: String = DefaultLocations.DEFAULT_CITY,
     val latitude: Double = DefaultLocations.DEFAULT_LATITUDE,
-    val longitude: Double = DefaultLocations.DEFAULT_LONGITUDE
+    val longitude: Double = DefaultLocations.DEFAULT_LONGITUDE,
+    val styleNotes: String = "",
+    val currencySymbol: String = "MAD"
 )

@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,28 +18,49 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BookmarkAdded
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Luggage
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -48,7 +71,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +83,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.aicloset.app.data.local.GarmentEntity
+import com.aicloset.app.data.local.SavedOutfitEntity
+import com.aicloset.app.data.local.displayImagePath
+import com.aicloset.app.domain.model.CanvasItemPlacement
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.OutfitSuggestion
 import com.aicloset.app.domain.model.WeatherSnapshot
@@ -71,7 +99,21 @@ private val OccasionPresets = listOf(
     "Rainy commute"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val DislikeReasons = listOf(
+    "Too warm",
+    "Too cold",
+    "Color clash",
+    "Not my vibe",
+    "Too formal"
+)
+
+private data class CanvasSession(
+    val existingId: Long = 0L,
+    val title: String,
+    val placements: List<CanvasItemPlacement>
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StylistScreen(
     viewModel: StylistViewModel,
@@ -80,6 +122,10 @@ fun StylistScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    var showAnchorPicker by remember { mutableStateOf(false) }
+    var dislikeTarget by remember { mutableStateOf<Pair<String, OutfitSuggestion>?>(null) }
+    var canvasSession by remember { mutableStateOf<CanvasSession?>(null) }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -102,7 +148,7 @@ fun StylistScreen(
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
-                            text = "${uiState.wearableCount} clean or worn item${if (uiState.wearableCount == 1) "" else "s"} ready · ${uiState.selectedModel}",
+                            text = "${uiState.wearableCount} wearable · ${uiState.selectedModel}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -120,22 +166,31 @@ fun StylistScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
+                top = 4.dp,
                 bottom = 32.dp
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Segmented mode switcher: Daily | Packing | Lookbook
             item {
-                WeatherBannerCard(
-                    cityName = uiState.cityName,
-                    weather = uiState.weather,
-                    isLoading = uiState.isLoadingWeather,
-                    error = uiState.weatherError,
-                    onRefresh = viewModel::refreshWeather
-                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    StylistMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = uiState.mode == mode,
+                            onClick = { viewModel.selectMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = StylistMode.entries.size
+                            ),
+                            label = {
+                                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        )
+                    }
+                }
             }
 
-            if (!uiState.hasApiKey) {
+            if (!uiState.hasApiKey && uiState.mode != StylistMode.SAVED) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -155,7 +210,7 @@ fun StylistScreen(
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                text = "Add your Gemini API key in Settings to generate outfits.",
+                                text = "Add your Gemini API key in Settings to unlock AI styling.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.weight(1f)
@@ -168,119 +223,624 @@ fun StylistScreen(
                 }
             }
 
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = uiState.occasion,
-                        onValueChange = viewModel::onOccasionChanged,
-                        label = { Text("Occasion or vibe (optional)") },
-                        placeholder = { Text("e.g., office then coffee, casual weekend") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            when (uiState.mode) {
+                StylistMode.DAILY -> {
+                    item {
+                        WeatherBannerCard(
+                            cityName = uiState.cityName,
+                            weather = uiState.weather,
+                            isLoading = uiState.isLoadingWeather,
+                            error = uiState.weatherError,
+                            onRefresh = viewModel::refreshWeather
+                        )
+                    }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OccasionPresets.forEach { preset ->
-                            AssistChip(
-                                onClick = { viewModel.onOccasionChanged(preset) },
-                                label = { Text(preset) }
-                            )
+                    // Anchor Pieces ("Style Around This")
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Anchor Pieces (optional)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row {
+                                    if (uiState.anchorGarmentIds.isNotEmpty()) {
+                                        TextButton(onClick = viewModel::clearAnchors) {
+                                            Text("Clear")
+                                        }
+                                    }
+                                    TextButton(onClick = { showAnchorPicker = true }) {
+                                        Icon(Icons.Outlined.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pick Piece")
+                                    }
+                                }
+                            }
+                            if (uiState.anchorGarmentIds.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    uiState.anchorGarmentIds.forEach { anchorId ->
+                                        val g = uiState.allGarmentsById[anchorId]
+                                        if (g != null) {
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { viewModel.toggleAnchorGarment(anchorId) },
+                                                label = { Text(g.name) },
+                                                trailingIcon = {
+                                                    Icon(Icons.Outlined.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    Button(
-                        onClick = viewModel::suggestOutfits,
-                        enabled = !uiState.isGenerating,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        if (uiState.isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = uiState.occasion,
+                                onValueChange = viewModel::onOccasionChanged,
+                                label = { Text("Occasion or vibe (optional)") },
+                                placeholder = { Text("e.g., office then coffee, casual weekend") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Text(uiState.statusMessage ?: "Styling outfits…")
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OccasionPresets.forEach { preset ->
+                                    AssistChip(
+                                        onClick = { viewModel.onOccasionChanged(preset) },
+                                        label = { Text(preset) }
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = viewModel::suggestOutfits,
+                                enabled = !uiState.isGenerating,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                if (uiState.isGenerating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(uiState.statusMessage ?: "Styling outfits…")
+                                } else {
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Suggest Outfits")
+                                }
+                            }
+                        }
+                    }
+
+                    uiState.errorMessage?.let { error ->
+                        item { ErrorBanner(error) }
+                    }
+
+                    if (uiState.outfits.isEmpty() && !uiState.isGenerating) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Checkroom, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                                    Text("Ready to style today's look", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "Uses only CLEAN/WORN active items, live Open-Meteo weather, recent wear history, and your Style Memory.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = uiState.outfits,
+                            key = { index, outfit -> "${index}_${outfit.outfitName}" }
+                        ) { index, outfit ->
+                            val key = "${index}_${outfit.outfitName}"
+                            OutfitCard(
+                                index = index + 1,
+                                outfit = outfit,
+                                isWorn = index in uiState.wornOutfitIndices,
+                                isSaved = outfit.outfitName in uiState.savedOutfitNames,
+                                feedbackValue = uiState.feedbackByOutfitKey[key],
+                                onWearClick = { viewModel.wearOutfitToday(index, outfit) },
+                                onSaveClick = { viewModel.saveSuggestedOutfit(outfit) },
+                                onThumbsUp = { viewModel.submitFeedback(key, outfit, true) },
+                                onThumbsDown = { dislikeTarget = key to outfit },
+                                onOpenCanvas = {
+                                    val autoPlacements = outfit.garments.mapIndexed { idx, g ->
+                                        CanvasItemPlacement(
+                                            garmentId = g.id,
+                                            xFraction = (0.28f + (idx % 3) * 0.22f).coerceIn(0.18f, 0.82f),
+                                            yFraction = (0.28f + (idx / 3) * 0.30f).coerceIn(0.20f, 0.78f),
+                                            scale = 1f,
+                                            zIndex = idx
+                                        )
+                                    }
+                                    canvasSession = CanvasSession(
+                                        title = outfit.outfitName,
+                                        placements = autoPlacements
+                                    )
+                                }
                             )
+                        }
+                    }
+                }
+
+                StylistMode.PACKING -> {
+                    item {
+                        PackingListControls(
+                            uiState = uiState,
+                            onDestinationChange = viewModel::onTripDestinationChanged,
+                            onSearchCities = viewModel::searchTripCities,
+                            onSelectCity = viewModel::selectTripCity,
+                            onAdjustDays = viewModel::adjustTripDays,
+                            onVibeChange = viewModel::onTripVibeChanged,
+                            onGenerate = viewModel::generatePackingList
+                        )
+                    }
+
+                    uiState.errorMessage?.let { error ->
+                        item { ErrorBanner(error) }
+                    }
+
+                    uiState.packingList?.let { packing ->
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Outlined.Luggage, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                        Text(
+                                            text = "Capsule (${packing.packedGarments.size} items · ${uiState.checkedPackedIds.size} packed)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Text(
+                                        text = packing.summary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    packing.forecast?.days?.take(7)?.let { days ->
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            days.forEach { day ->
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                                        Text(day.dateIso.takeLast(5), style = MaterialTheme.typography.labelSmall)
+                                                        Text(
+                                                            "${day.minTempC.toInt()}°–${day.maxTempC.toInt()}°",
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
+                                                        Text(
+                                                            "${day.precipitationProbabilityMax}% rain",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(packing.packedGarments, key = { "pack_${it.id}" }) { garment ->
+                            val checked = garment.id in uiState.checkedPackedIds
+                            val path = garment.displayImagePath()
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.togglePackedItem(garment.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { viewModel.togglePackedItem(garment.id) }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (path.isNotBlank() && File(path).exists()) {
+                                            AsyncImage(
+                                                model = File(path),
+                                                contentDescription = garment.name,
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Fit
+                                            )
+                                        } else {
+                                            Icon(Icons.Outlined.Checkroom, contentDescription = null)
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(garment.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            "${garment.primaryColor} · ${GarmentCategory.fromStringOrDefault(garment.category).displayName}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        itemsIndexed(packing.dayPlans, key = { idx, d -> "day_${idx}_${d.dayLabel}" }) { _, day ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("${day.dayLabel}: ${day.outfitName}", style = MaterialTheme.typography.titleSmall)
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        day.garments.forEach { g -> OutfitGarmentThumb(g) }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (packing.packingTips.isNotEmpty()) {
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text("Packing Tips", style = MaterialTheme.typography.titleSmall)
+                                        packing.packingTips.forEach { tip ->
+                                            Text("• $tip", style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                StylistMode.SAVED -> {
+                    item {
+                        Button(
+                            onClick = {
+                                canvasSession = CanvasSession(
+                                    title = "New Flat-Lay Look",
+                                    placements = emptyList()
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Suggest Outfits")
+                            Text("New Flat-Lay Look")
+                        }
+                    }
+
+                    if (uiState.savedOutfits.isEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, modifier = Modifier.size(32.dp))
+                                    Text("No saved looks yet", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "Bookmark AI suggestions or build your own flat-lay outfit on the canvas.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(uiState.savedOutfits, key = { it.id }) { saved ->
+                            SavedOutfitCard(
+                                saved = saved,
+                                garmentsById = uiState.allGarmentsById,
+                                onWearToday = { viewModel.wearSavedOutfitToday(saved) },
+                                onEditCanvas = {
+                                    val decoded = viewModel.decodeCanvasLayout(saved.canvasLayoutJson)
+                                    val placements = decoded.ifEmpty {
+                                        saved.itemIds.mapIndexed { idx, id ->
+                                            CanvasItemPlacement(
+                                                garmentId = id,
+                                                xFraction = (0.28f + (idx % 3) * 0.22f).coerceIn(0.18f, 0.82f),
+                                                yFraction = (0.28f + (idx / 3) * 0.30f).coerceIn(0.20f, 0.78f),
+                                                zIndex = idx
+                                            )
+                                        }
+                                    }
+                                    canvasSession = CanvasSession(
+                                        existingId = saved.id,
+                                        title = saved.name,
+                                        placements = placements
+                                    )
+                                },
+                                onDelete = { viewModel.deleteSavedOutfit(saved) }
+                            )
                         }
                     }
                 }
             }
+        }
+    }
 
-            uiState.errorMessage?.let { error ->
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp)
+    if (showAnchorPicker) {
+        ModalBottomSheet(onDismissRequest = { showAnchorPicker = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Select up to 3 Anchor Pieces", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Gemini will include every pinned item in all 3 outfits.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.activeGarments.forEach { g ->
+                        val selected = g.id in uiState.anchorGarmentIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.toggleAnchorGarment(g.id) },
+                            label = { Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
+                }
+                Button(
+                    onClick = { showAnchorPicker = false },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Done")
+                }
+            }
+        }
+    }
+
+    dislikeTarget?.let { (key, outfit) ->
+        ModalBottomSheet(onDismissRequest = { dislikeTarget = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("What didn't work?", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "This saves locally to Style Memory so future suggestions improve.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DislikeReasons.forEach { reason ->
+                        AssistChip(
+                            onClick = {
+                                viewModel.submitFeedback(key, outfit, isPositive = false, reason = reason)
+                                dislikeTarget = null
+                            },
+                            label = { Text(reason) }
                         )
                     }
                 }
             }
+        }
+    }
 
-            if (uiState.outfits.isEmpty() && !uiState.isGenerating) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+    canvasSession?.let { session ->
+        LookbookCanvasDialog(
+            initialTitle = session.title,
+            initialPlacements = session.placements,
+            availableGarments = uiState.activeGarments,
+            onDismiss = { canvasSession = null },
+            onSave = { title, placements ->
+                viewModel.saveCanvasOutfit(
+                    existingId = session.existingId,
+                    name = title,
+                    placements = placements
+                )
+                canvasSession = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun PackingListControls(
+    uiState: StylistUiState,
+    onDestinationChange: (String) -> Unit,
+    onSearchCities: () -> Unit,
+    onSelectCity: (com.aicloset.app.domain.model.GeocodingCity) -> Unit,
+    onAdjustDays: (Int) -> Unit,
+    onVibeChange: (String) -> Unit,
+    onGenerate: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Trip Capsule Packer", style = MaterialTheme.typography.titleMedium)
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = uiState.tripDestination,
+                    onValueChange = onDestinationChange,
+                    label = { Text("Destination City") },
+                    placeholder = { Text("e.g., Marrakesh, Lisbon, Tokyo") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onSearchCities, enabled = !uiState.isSearchingTripCities) {
+                    if (uiState.isSearchingTripCities) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.Search, contentDescription = "Search city")
+                    }
+                }
+            }
+
+            if (uiState.tripCityResults.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    uiState.tripCityResults.forEach { city ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectCity(city) }
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Checkroom,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
                             Text(
-                                text = "Ready to style today's look",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Only CLEAN and WORN items from your closet are sent to Gemini, paired with live Open-Meteo weather.",
+                                text = city.displayLabel,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }
                 }
-            } else {
-                itemsIndexed(
-                    items = uiState.outfits,
-                    key = { index, outfit -> "${index}_${outfit.outfitName}" }
-                ) { index, outfit ->
-                    val isWorn = index in uiState.wornOutfitIndices
-                    OutfitCard(
-                        index = index + 1,
-                        outfit = outfit,
-                        isWorn = isWorn,
-                        onWearClick = { viewModel.wearOutfitToday(index, outfit) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Duration", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onAdjustDays(-1) }) {
+                        Icon(Icons.Outlined.Remove, contentDescription = "Decrease days")
+                    }
+                    Text("${uiState.tripDays} day${if (uiState.tripDays == 1) "" else "s"}", style = MaterialTheme.typography.titleSmall)
+                    IconButton(onClick = { onAdjustDays(1) }) {
+                        Icon(Icons.Outlined.Add, contentDescription = "Increase days")
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = uiState.tripVibe,
+                onValueChange = onVibeChange,
+                label = { Text("Trip vibe / plans (optional)") },
+                placeholder = { Text("e.g., Sightseeing + 1 nice dinner") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = onGenerate,
+                enabled = !uiState.isGeneratingPacking,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                if (uiState.isGeneratingPacking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Building capsule…")
+                } else {
+                    Icon(Icons.Outlined.Luggage, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Generate Packing List")
                 }
             }
         }
@@ -339,34 +899,18 @@ private fun WeatherBannerCard(
                         )
                     }
                     isLoading -> {
-                        Text(
-                            text = "Loading Open-Meteo weather…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text("Loading Open-Meteo weather…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     error != null -> {
-                        Text(
-                            text = "Weather offline — tap refresh to retry",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text("Weather offline — tap refresh to retry", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
             }
             IconButton(onClick = onRefresh, enabled = !isLoading) {
                 if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Refresh weather",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh weather", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
         }
@@ -378,19 +922,23 @@ private fun OutfitCard(
     index: Int,
     outfit: OutfitSuggestion,
     isWorn: Boolean,
-    onWearClick: () -> Unit
+    isSaved: Boolean,
+    feedbackValue: Boolean?,
+    onWearClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onThumbsUp: () -> Unit,
+    onThumbsDown: () -> Unit,
+    onOpenCanvas: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -402,23 +950,25 @@ private fun OutfitCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = "${outfit.garments.size} pcs",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                IconButton(onClick = onOpenCanvas) {
+                    Icon(Icons.Outlined.Brush, contentDescription = "Open on Lookbook canvas")
+                }
+                IconButton(onClick = onSaveClick) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Outlined.BookmarkAdded else Icons.Outlined.BookmarkBorder,
+                        contentDescription = "Bookmark outfit",
+                        tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            // Side-by-side garment cutout thumbnails
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                outfit.garments.forEach { garment ->
-                    OutfitGarmentThumb(garment = garment)
-                }
+                outfit.garments.forEach { garment -> OutfitGarmentThumb(garment = garment) }
             }
 
             Text(
@@ -427,46 +977,127 @@ private fun OutfitCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Button(
-                onClick = onWearClick,
-                enabled = !isWorn,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isWorn) Icons.Outlined.CheckCircle else Icons.Outlined.Checkroom,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(if (isWorn) "Logged for Today" else "Wear This Outfit Today")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onThumbsUp) {
+                        Icon(
+                            imageVector = Icons.Outlined.ThumbUp,
+                            contentDescription = "Like outfit",
+                            tint = if (feedbackValue == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onThumbsDown) {
+                        Icon(
+                            imageVector = Icons.Outlined.ThumbDown,
+                            contentDescription = "Dislike outfit",
+                            tint = if (feedbackValue == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onWearClick,
+                    enabled = !isWorn,
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isWorn) Icons.Outlined.CheckCircle else Icons.Outlined.Checkroom,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isWorn) "Logged Today" else "Wear This Outfit Today")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun OutfitGarmentThumb(garment: GarmentEntity) {
+private fun SavedOutfitCard(
+    saved: SavedOutfitEntity,
+    garmentsById: Map<Long, GarmentEntity>,
+    onWearToday: () -> Unit,
+    onEditCanvas: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val items = saved.itemIds.mapNotNull { garmentsById[it] }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(saved.name, style = MaterialTheme.typography.titleMedium)
+                    if (saved.occasion.isNotBlank()) {
+                        Text(saved.occasion, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete saved look", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items.forEach { OutfitGarmentThumb(it) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onEditCanvas, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Canvas")
+                }
+                Button(onClick = onWearToday, modifier = Modifier.weight(1f)) {
+                    Text("Wear Today")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OutfitGarmentThumb(garment: GarmentEntity) {
+    val path = garment.displayImagePath()
     Column(
-        modifier = Modifier.width(102.dp),
+        modifier = Modifier.width(94.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(102.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .size(94.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer),
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = File(garment.imagePath),
-                contentDescription = garment.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(6.dp),
-                contentScale = ContentScale.Fit
-            )
+            if (path.isNotBlank() && File(path).exists()) {
+                AsyncImage(
+                    model = File(path),
+                    contentDescription = garment.name,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Icon(Icons.Outlined.Checkroom, contentDescription = null)
+            }
         }
         Text(
             text = garment.name,

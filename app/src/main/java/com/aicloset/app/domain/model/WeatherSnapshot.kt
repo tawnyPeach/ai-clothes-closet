@@ -12,6 +12,35 @@ data class WeatherSnapshot(
     val locationLabel: String
 )
 
+data class GeocodingCity(
+    val name: String,
+    val country: String? = null,
+    val admin1: String? = null,
+    val latitude: Double,
+    val longitude: Double
+) {
+    val displayLabel: String
+        get() = listOfNotNull(
+            name.takeIf { it.isNotBlank() },
+            admin1?.takeIf { it.isNotBlank() && !it.equals(name, ignoreCase = true) },
+            country?.takeIf { it.isNotBlank() }
+        ).joinToString(", ")
+}
+
+data class DailyForecastDay(
+    val dateIso: String,
+    val minTempC: Double,
+    val maxTempC: Double,
+    val precipitationProbabilityMax: Int,
+    val weatherCode: Int,
+    val conditionLabel: String
+)
+
+data class MultiDayForecast(
+    val locationLabel: String,
+    val days: List<DailyForecastDay>
+)
+
 object WmoWeatherCodes {
     fun labelFor(code: Int): String = when (code) {
         0 -> "Clear sky"

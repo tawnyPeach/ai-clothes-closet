@@ -2,6 +2,7 @@ package com.aicloset.app
 
 import android.content.Context
 import com.aicloset.app.data.ai.GeminiStylistService
+import com.aicloset.app.data.local.ClosetBackupManager
 import com.aicloset.app.data.local.ClosetDatabase
 import com.aicloset.app.data.local.GarmentImageProcessor
 import com.aicloset.app.data.local.SettingsDataStore
@@ -32,13 +33,24 @@ class AppContainer(context: Context) {
         GeminiStylistService()
     }
 
+    val backupManager: ClosetBackupManager by lazy {
+        ClosetBackupManager(
+            context = appContext,
+            database = database,
+            settingsDataStore = settingsDataStore
+        )
+    }
+
     val closetRepository: ClosetRepository by lazy {
         ClosetRepository(
+            appContext = appContext,
             garmentDao = database.garmentDao(),
+            outfitHistoryDao = database.outfitHistoryDao(),
             settingsDataStore = settingsDataStore,
             imageProcessor = imageProcessor,
             weatherService = weatherService,
-            geminiStylistService = geminiStylistService
+            geminiStylistService = geminiStylistService,
+            backupManager = backupManager
         )
     }
 

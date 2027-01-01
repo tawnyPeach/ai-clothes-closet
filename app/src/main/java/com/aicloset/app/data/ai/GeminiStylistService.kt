@@ -5,11 +5,13 @@ import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentFit
 import com.aicloset.app.domain.model.GarmentFormality
 import com.aicloset.app.domain.model.GarmentSeason
+import com.aicloset.app.domain.model.MultiDayForecast
 import com.aicloset.app.domain.model.SupportedGeminiModels
 import com.aicloset.app.domain.model.WeatherSnapshot
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -35,7 +37,7 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * Isolates all calls to the official Gemini Developer REST API (v1beta generateContent).
+ * Isolates all calls to the official Gemini Developer REST API (v1beta).
  *
  * Calling the REST API via Ktor allows user-supplied API keys stored locally in DataStore
  * (BYOK, no backend server) to work on Android without hitting google-genai-kotlin-android's
@@ -44,6 +46,34 @@ import kotlin.math.min
 class GeminiStylistService(
     private val httpClient: HttpClient = createDefaultHttpClient()
 ) : Closeable {
+
+    suspend fun testApiKey(
+        apiKey: String,
+        model: String
+    ): ApiKeyTestResult = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            return@withContext ApiKeyTestResult(false, "Please enter a Gemini API key first.")
+        }
+        val selectedModel = SupportedGeminiModels.normalize(model)
+        val url = "$GEMINI_API_BASE_URL/v1beta/models/$selectedModel"
+        try {
+            val response = httpClient.get(url) {
+                header("x-goog-api-key", trimmedKey)
+            }
+            val body = response.bodyAsText()
+            if (response.status.isSuccess()) {
+                ApiKeyTestResult(true, "Connected! Model $selectedModel is ready.")
+            } else {
+                val err = parseApiError(response.status.value, body)
+                ApiKeyTestResult(false, "Failed (${err.code}): ${err.message}")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Throwable) {
+            ApiKeyTestResult(false, "Connection error: ${error.message ?: "Unknown error"}")
+        }
+    }
 
     suspend fun analyzeGarmentImage(
         apiKey: String,
@@ -109,66 +139,71 @@ class GeminiStylistService(
         wearableGarments: List<GarmentEntity>,
         weather: WeatherSnapshot?,
         occasion: String,
+        anchorGarmentIds: List<Long> = emptyList(),
+        recentWearHistory: List<WearHistoryPromptItem> = emptyList(),
+        styleProfileSummary: String = "",
         onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
     ): List<OutfitSuggestionDto> = withContext(Dispatchers.IO) {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) throw MissingApiKeyException()
         if (wearableGarments.isEmpty()) {
-            throw GeminiServiceException(message = "No clean or wearable items are available in your closet.")
+            throw GeminiServiceException(message = "No clean or wearable items are available in your active closet.")
         }
 
         val selectedModel = SupportedGeminiModels.normalize(model)
         val validIds = wearableGarments.map { it.id }.toSet()
+        val inventoryJson = encodeInventory(wearableGarments)
+        val weatherSummary = formatWeatherSummary(weather)
+        val cleanOccasion = occasion.trim().ifBlank { "Everyday versatile styling" }
 
-        val inventoryJson = json.encodeToString(
-            wearableGarments.map { item ->
-                CompactClosetItemDto(
-                    id = item.id,
-                    name = item.name,
-                    category = item.category,
-                    subcategory = item.subcategory,
-                    primaryColor = item.primaryColor,
-                    secondaryColor = item.secondaryColor,
-                    material = item.material,
-                    formality = item.formality,
-                    seasons = item.seasons,
-                    fit = item.fit,
-                    status = item.status
-                )
-            }
-        )
-
-        val weatherSummary = if (weather != null) {
-            buildString {
-                append("Location: ${weather.locationLabel}. ")
-                append("Current temperature: ${formatTemp(weather.temperatureC)} (feels like ${formatTemp(weather.apparentTemperatureC)}). ")
-                if (weather.minTempC != null && weather.maxTempC != null) {
-                    append("Today's range: ${formatTemp(weather.minTempC)} to ${formatTemp(weather.maxTempC)}. ")
-                }
-                append("Precipitation probability: ${weather.precipitationProbability}%. ")
-                append("Wind: ${String.format(Locale.US, "%.0f", weather.windSpeedKmh)} km/h. ")
-                append("Conditions: ${weather.conditionLabel}.")
-            }
+        val validAnchors = anchorGarmentIds.distinct().filter { it in validIds }
+        val anchorBlock = if (validAnchors.isNotEmpty()) {
+            val anchorNames = wearableGarments.filter { it.id in validAnchors }.joinToString(", ") { "${it.name} (id=${it.id})" }
+            "Anchor pieces (MUST be included in ALL 3 outfits): $anchorNames."
         } else {
-            "Weather unavailable (choose versatile, balanced layering)."
+            ""
         }
 
-        val cleanOccasion = occasion.trim().ifBlank { "Everyday versatile styling" }
-        val prompt = """
-            Suggest exactly 3 complete, distinct outfits using ONLY garment IDs from the closet inventory below.
-            If the closet has fewer items in a category, make the best realistic combinations possible using available IDs.
+        val historyBlock = if (recentWearHistory.isNotEmpty()) {
+            "Recently worn outfits (avoid repeating exact combinations back-to-back):\n" +
+                json.encodeToString(recentWearHistory.take(6))
+        } else {
+            ""
+        }
 
-            Occasion / vibe: $cleanOccasion
-            Weather: $weatherSummary
+        val profileBlock = if (styleProfileSummary.isNotBlank()) {
+            "Personal style memory:\n$styleProfileSummary"
+        } else {
+            ""
+        }
 
-            Closet inventory (CLEAN & WORN items only):
-            $inventoryJson
-
-            Rules:
-            - Every itemId MUST exist in the closet inventory above.
-            - Prefer matching categories sensibly (e.g., TOP + BOTTOM + SHOES, plus OUTERWEAR/ACCESSORY when weather calls for layering).
-            - Keep each outfit's reasoning to 2 concise sentences covering color harmony, weather fit, and layering.
-        """.trimIndent()
+        val prompt = buildString {
+            appendLine("Suggest exactly 3 complete, distinct outfits using ONLY garment IDs from the closet inventory below.")
+            appendLine("If the closet has fewer items in a category, make the best realistic combinations possible using available IDs.")
+            appendLine()
+            appendLine("Occasion / vibe: $cleanOccasion")
+            appendLine("Weather: $weatherSummary")
+            if (anchorBlock.isNotBlank()) {
+                appendLine()
+                appendLine(anchorBlock)
+            }
+            if (profileBlock.isNotBlank()) {
+                appendLine()
+                appendLine(profileBlock)
+            }
+            if (historyBlock.isNotBlank()) {
+                appendLine()
+                appendLine(historyBlock)
+            }
+            appendLine()
+            appendLine("Closet inventory (CLEAN & WORN active items only):")
+            appendLine(inventoryJson)
+            appendLine()
+            appendLine("Rules:")
+            appendLine("- Every itemId MUST exist in the closet inventory above.")
+            appendLine("- Prefer matching categories sensibly (e.g., TOP + BOTTOM + SHOES, plus OUTERWEAR/ACCESSORY when weather calls for layering).")
+            appendLine("- Keep each outfit's reasoning to 2 concise sentences covering color harmony, weather fit, and layering.")
+        }
 
         val request = GeminiGenerateContentRequest(
             systemInstruction = GeminiContentDto(
@@ -221,6 +256,196 @@ class GeminiStylistService(
             .take(3)
     }
 
+    suspend fun generatePackingList(
+        apiKey: String,
+        model: String,
+        garments: List<GarmentEntity>,
+        destination: String,
+        days: Int,
+        vibe: String,
+        forecast: MultiDayForecast?,
+        styleProfileSummary: String = "",
+        onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
+    ): PackingListResult = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) throw MissingApiKeyException()
+        if (garments.isEmpty()) {
+            throw GeminiServiceException(message = "Add items to your closet before generating a packing list.")
+        }
+
+        val selectedModel = SupportedGeminiModels.normalize(model)
+        val validIds = garments.map { it.id }.toSet()
+        val forecastBlock = if (forecast != null && forecast.days.isNotEmpty()) {
+            forecast.days.joinToString("\n") { day ->
+                "- ${day.dateIso}: ${formatTemp(day.minTempC)}–${formatTemp(day.maxTempC)}, ${day.conditionLabel}, rain ${day.precipitationProbabilityMax}%"
+            }
+        } else {
+            "Multi-day forecast unavailable; pack versatile layering pieces."
+        }
+
+        val prompt = buildString {
+            appendLine("Create a compact, versatile capsule packing list from the user's closet for a $days-day trip to $destination.")
+            appendLine("Trip vibe / activities: ${vibe.trim().ifBlank { "Casual sightseeing and comfortable evenings" }}")
+            appendLine("Forecast:")
+            appendLine(forecastBlock)
+            if (styleProfileSummary.isNotBlank()) {
+                appendLine()
+                appendLine("Personal style memory:\n$styleProfileSummary")
+            }
+            appendLine()
+            appendLine("Available closet items:")
+            appendLine(encodeInventory(garments))
+            appendLine()
+            appendLine("Rules:")
+            appendLine("- Reuse bottoms, outerwear, and shoes smartly across days to minimize luggage.")
+            appendLine("- Every itemId in packedItemIds and dayPlans MUST exist in the closet inventory above.")
+            appendLine("- Produce exactly ${days.coerceIn(1, 14)} day plans.")
+        }
+
+        val request = GeminiGenerateContentRequest(
+            systemInstruction = GeminiContentDto(
+                parts = listOf(GeminiPartDto(text = PACKING_SYSTEM_INSTRUCTION))
+            ),
+            contents = listOf(
+                GeminiContentDto(
+                    role = "user",
+                    parts = listOf(GeminiPartDto(text = prompt))
+                )
+            ),
+            generationConfig = GeminiGenerationConfigDto(
+                temperature = 0.5,
+                responseMimeType = "application/json",
+                responseSchema = PACKING_LIST_SCHEMA
+            )
+        )
+
+        val rawText = executeWith429Backoff(onRetry = onRetry) {
+            postGenerateContent(trimmedKey, selectedModel, request)
+        }
+        parsePackingList(rawText, validIds)
+    }
+
+    suspend fun analyzeWardrobeGaps(
+        apiKey: String,
+        model: String,
+        garments: List<GarmentEntity>,
+        weather: WeatherSnapshot?,
+        locationLabel: String,
+        focus: String,
+        styleProfileSummary: String = "",
+        onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
+    ): WardrobeAnalysisResult = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) throw MissingApiKeyException()
+        if (garments.isEmpty()) {
+            throw GeminiServiceException(message = "Add some garments first so Gemini can analyze your wardrobe gaps.")
+        }
+
+        val selectedModel = SupportedGeminiModels.normalize(model)
+        val validIds = garments.map { it.id }.toSet()
+        val cleanFocus = focus.trim().ifBlank { "Balanced everyday versatile capsule" }
+
+        val prompt = buildString {
+            appendLine("Audit this wardrobe and tell the user clearly what they lack, what they should buy next, and what they already have plenty of.")
+            appendLine("Location / climate context: $locationLabel. ${formatWeatherSummary(weather)}")
+            appendLine("Focus / goal: $cleanFocus")
+            if (styleProfileSummary.isNotBlank()) {
+                appendLine()
+                appendLine("Personal style memory:\n$styleProfileSummary")
+            }
+            appendLine()
+            appendLine("Full active wardrobe inventory (${garments.size} items):")
+            appendLine(encodeInventory(garments))
+            appendLine()
+            appendLine("Rules:")
+            appendLine("- Give a realistic versatility score from 0 to 100 based on category balance, neutral anchors, layering, shoes, and seasonal coverage.")
+            appendLine("- Suggest 3 to 6 concrete missingEssentials ordered from HIGH to LOW priority, referencing real existing garment IDs in pairsWellWithIds.")
+            appendLine("- Highlight overrepresentedAreas where the user should avoid buying more right now.")
+        }
+
+        val request = GeminiGenerateContentRequest(
+            systemInstruction = GeminiContentDto(
+                parts = listOf(GeminiPartDto(text = WARDROBE_GAP_SYSTEM_INSTRUCTION))
+            ),
+            contents = listOf(
+                GeminiContentDto(
+                    role = "user",
+                    parts = listOf(GeminiPartDto(text = prompt))
+                )
+            ),
+            generationConfig = GeminiGenerationConfigDto(
+                temperature = 0.4,
+                responseMimeType = "application/json",
+                responseSchema = WARDROBE_GAP_SCHEMA
+            )
+        )
+
+        val rawText = executeWith429Backoff(onRetry = onRetry) {
+            postGenerateContent(trimmedKey, selectedModel, request)
+        }
+        parseWardrobeAnalysis(rawText, validIds)
+    }
+
+    suspend fun evaluatePurchaseCandidate(
+        apiKey: String,
+        model: String,
+        imageBytes: ByteArray,
+        mimeType: String = "image/png",
+        existingGarments: List<GarmentEntity>,
+        styleProfileSummary: String = "",
+        onRetry: ((attempt: Int, waitMs: Long) -> Unit)? = null
+    ): PurchaseEvaluationResult = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) throw MissingApiKeyException()
+
+        val selectedModel = SupportedGeminiModels.normalize(model)
+        val validIds = existingGarments.map { it.id }.toSet()
+        val encodedImage = Base64.getEncoder().encodeToString(imageBytes)
+
+        val prompt = buildString {
+            appendLine("The user is thinking about buying the garment shown in this image. Compare it carefully against their existing wardrobe below and give an honest Should I Buy This? verdict.")
+            if (styleProfileSummary.isNotBlank()) {
+                appendLine()
+                appendLine("Personal style memory:\n$styleProfileSummary")
+            }
+            appendLine()
+            appendLine("Existing owned wardrobe (${existingGarments.size} items):")
+            appendLine(if (existingGarments.isEmpty()) "[]" else encodeInventory(existingGarments))
+            appendLine()
+            appendLine("Rules:")
+            appendLine("- verdict: BUY (strong gap filler, many outfits), CONSIDER (nice-to-have or mild overlap), or SKIP (near-duplicate or poor match).")
+            appendLine("- Set duplicateWarning=true and list overlapping IDs in similarItemIds if they already own something very similar.")
+            appendLine("- List existing IDs that pair cleanly with this candidate in matchingItemIds.")
+            appendLine("- Only use garment IDs that exist in the inventory above.")
+            appendLine("- Fill detectedItem accurately so the user can save it straight to Wishlist or Closet.")
+        }
+
+        val request = GeminiGenerateContentRequest(
+            systemInstruction = GeminiContentDto(
+                parts = listOf(GeminiPartDto(text = PURCHASE_EVAL_SYSTEM_INSTRUCTION))
+            ),
+            contents = listOf(
+                GeminiContentDto(
+                    role = "user",
+                    parts = listOf(
+                        GeminiPartDto(text = prompt),
+                        GeminiPartDto(inlineData = GeminiBlobDto(mimeType = mimeType, data = encodedImage))
+                    )
+                )
+            ),
+            generationConfig = GeminiGenerationConfigDto(
+                temperature = 0.3,
+                responseMimeType = "application/json",
+                responseSchema = PURCHASE_EVAL_SCHEMA
+            )
+        )
+
+        val rawText = executeWith429Backoff(onRetry = onRetry) {
+            postGenerateContent(trimmedKey, selectedModel, request)
+        }
+        parsePurchaseEvaluation(rawText, validIds)
+    }
+
     private suspend fun postGenerateContent(
         apiKey: String,
         model: String,
@@ -243,23 +468,45 @@ class GeminiStylistService(
         return extractResponseText(responseBody)
     }
 
-    override fun close() {
-        httpClient.close()
-    }
+    private fun encodeInventory(garments: List<GarmentEntity>): String = json.encodeToString(
+        garments.map { item ->
+            CompactClosetItemDto(
+                id = item.id,
+                name = item.name,
+                category = item.category,
+                subcategory = item.subcategory,
+                primaryColor = item.primaryColor,
+                secondaryColor = item.secondaryColor,
+                material = item.material,
+                formality = item.formality,
+                seasons = item.seasons,
+                fit = item.fit,
+                status = item.status
+            )
+        }
+    )
 
-    private fun stripMarkdownFences(text: String): String {
-        val trimmed = text.trim()
-        if (!trimmed.startsWith("```")) return trimmed
-        return trimmed
-            .removePrefix("```json")
-            .removePrefix("```JSON")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+    private fun formatWeatherSummary(weather: WeatherSnapshot?): String = if (weather != null) {
+        buildString {
+            append("Location: ${weather.locationLabel}. ")
+            append("Current temperature: ${formatTemp(weather.temperatureC)} (feels like ${formatTemp(weather.apparentTemperatureC)}). ")
+            if (weather.minTempC != null && weather.maxTempC != null) {
+                append("Today's range: ${formatTemp(weather.minTempC)} to ${formatTemp(weather.maxTempC)}. ")
+            }
+            append("Precipitation probability: ${weather.precipitationProbability}%. ")
+            append("Wind: ${String.format(Locale.US, "%.0f", weather.windSpeedKmh)} km/h. ")
+            append("Conditions: ${weather.conditionLabel}.")
+        }
+    } else {
+        "Weather unavailable (choose versatile, balanced layering)."
     }
 
     private fun formatTemp(value: Double): String =
         String.format(Locale.US, "%.1f°C", value)
+
+    override fun close() {
+        httpClient.close()
+    }
 
     companion object {
         private const val GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com"
@@ -301,6 +548,15 @@ class GeminiStylistService(
 
         private const val STYLIST_SYSTEM_INSTRUCTION =
             "You are a sharp personal wardrobe stylist. Always return valid JSON matching the schema with exactly 3 wearable outfit suggestions. Keep each reasoning to 2 concise sentences covering color harmony, weather fit, and layering."
+
+        private const val PACKING_SYSTEM_INSTRUCTION =
+            "You are an expert capsule travel packer. Minimize items by reusing versatile bottoms, outerwear, and shoes. Return only valid JSON matching the schema."
+
+        private const val WARDROBE_GAP_SYSTEM_INSTRUCTION =
+            "You are an honest, practical wardrobe architect. Identify missing capsule essentials, overrepresented items, and seasonal gaps strictly from the user's real closet. Return only valid JSON matching the schema."
+
+        private const val PURCHASE_EVAL_SYSTEM_INSTRUCTION =
+            "You are a smart, anti-regret shopping advisor. Evaluate a garment photo against the user's actual owned wardrobe for duplicates, compatibility, and versatility. Return only valid JSON matching the schema."
 
         private val GARMENT_TAG_SCHEMA: JsonObject = buildJsonObject {
             put("type", "OBJECT")
@@ -369,17 +625,7 @@ class GeminiStylistService(
                                         "properties",
                                         buildJsonObject {
                                             put("outfitName", stringSchema("Short memorable name for the outfit"))
-                                            put(
-                                                "itemIds",
-                                                buildJsonObject {
-                                                    put("type", "ARRAY")
-                                                    put(
-                                                        "items",
-                                                        buildJsonObject { put("type", "INTEGER") }
-                                                    )
-                                                    put("description", "Garment IDs from the provided closet inventory")
-                                                }
-                                            )
+                                            put("itemIds", intArraySchema("Garment IDs from the provided closet inventory"))
                                             put(
                                                 "reasoning",
                                                 stringSchema("Two concise sentences on color harmony, weather fit, and layering")
@@ -399,8 +645,173 @@ class GeminiStylistService(
             put("required", JsonArray(listOf(JsonPrimitive("outfits"))))
         }
 
+        private val PACKING_LIST_SCHEMA: JsonObject = buildJsonObject {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                buildJsonObject {
+                    put("summary", stringSchema("Concise 1-2 sentence overview of the travel capsule"))
+                    put("packedItemIds", intArraySchema("Deduplicated garment IDs to pack"))
+                    put(
+                        "dayPlans",
+                        buildJsonObject {
+                            put("type", "ARRAY")
+                            put(
+                                "items",
+                                buildJsonObject {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        buildJsonObject {
+                                            put("dayLabel", stringSchema("e.g., Day 1 - Arrival"))
+                                            put("outfitName", stringSchema("Short outfit title"))
+                                            put("itemIds", intArraySchema("Garment IDs worn that day"))
+                                        }
+                                    )
+                                    put(
+                                        "required",
+                                        JsonArray(listOf("dayLabel", "outfitName", "itemIds").map { JsonPrimitive(it) })
+                                    )
+                                }
+                            )
+                        }
+                    )
+                    put("packingTips", stringArraySchema("2-4 practical packing and layering tips"))
+                }
+            )
+            put(
+                "required",
+                JsonArray(listOf("summary", "packedItemIds", "dayPlans", "packingTips").map { JsonPrimitive(it) })
+            )
+        }
+
+        private val WARDROBE_GAP_SCHEMA: JsonObject = buildJsonObject {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "wardrobeScore",
+                        buildJsonObject {
+                            put("type", "INTEGER")
+                            put("description", "Overall versatility & balance score 0 to 100")
+                        }
+                    )
+                    put("styleSummary", stringSchema("2 concise sentences summarizing the user's current wardrobe vibe and versatility"))
+                    put("strengths", stringArraySchema("2-4 specific strengths of this wardrobe"))
+                    put(
+                        "missingEssentials",
+                        buildJsonObject {
+                            put("type", "ARRAY")
+                            put(
+                                "items",
+                                buildJsonObject {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        buildJsonObject {
+                                            put("title", stringSchema("Specific recommended item to buy, e.g. Navy Wool Blazer"))
+                                            put("category", enumSchema(GarmentCategory.entries.map { it.name }, "Garment category"))
+                                            put("priority", enumSchema(listOf("HIGH", "MEDIUM", "LOW"), "Gap priority"))
+                                            put("colorSuggestion", stringSchema("Best versatile color(s)"))
+                                            put("whyNeeded", stringSchema("Concise 1-2 sentences explaining what gap this fills"))
+                                            put("pairsWellWithIds", intArraySchema("Existing garment IDs this pairs with"))
+                                        }
+                                    )
+                                    put(
+                                        "required",
+                                        JsonArray(
+                                            listOf("title", "category", "priority", "colorSuggestion", "whyNeeded", "pairsWellWithIds")
+                                                .map { JsonPrimitive(it) }
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    )
+                    put("overrepresentedAreas", stringArraySchema("Categories or colors they already have plenty of"))
+                    put("seasonalNotes", stringSchema("1-2 sentences about seasonal readiness and gaps"))
+                }
+            )
+            put(
+                "required",
+                JsonArray(
+                    listOf(
+                        "wardrobeScore",
+                        "styleSummary",
+                        "strengths",
+                        "missingEssentials",
+                        "overrepresentedAreas",
+                        "seasonalNotes"
+                    ).map { JsonPrimitive(it) }
+                )
+            )
+        }
+
+        private val PURCHASE_EVAL_SCHEMA: JsonObject = buildJsonObject {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                buildJsonObject {
+                    put("verdict", enumSchema(listOf("BUY", "CONSIDER", "SKIP"), "Purchase recommendation"))
+                    put(
+                        "compatibilityScore",
+                        buildJsonObject {
+                            put("type", "INTEGER")
+                            put("description", "How well it integrates with the closet, 0 to 100")
+                        }
+                    )
+                    put(
+                        "duplicateWarning",
+                        buildJsonObject {
+                            put("type", "BOOLEAN")
+                            put("description", "True if user already owns a very similar item")
+                        }
+                    )
+                    put("similarItemIds", intArraySchema("Existing garment IDs that are similar/duplicates"))
+                    put("matchingItemIds", intArraySchema("Existing garment IDs that pair nicely with this item"))
+                    put(
+                        "estimatedNewOutfits",
+                        buildJsonObject {
+                            put("type", "INTEGER")
+                            put("description", "Estimated number of new wearable outfit combinations unlocked")
+                        }
+                    )
+                    put("reasoning", stringSchema("2-3 concise sentences explaining the verdict honestly"))
+                    put("detectedItem", GARMENT_TAG_SCHEMA)
+                }
+            )
+            put(
+                "required",
+                JsonArray(
+                    listOf(
+                        "verdict",
+                        "compatibilityScore",
+                        "duplicateWarning",
+                        "similarItemIds",
+                        "matchingItemIds",
+                        "estimatedNewOutfits",
+                        "reasoning",
+                        "detectedItem"
+                    ).map { JsonPrimitive(it) }
+                )
+            )
+        }
+
         private fun stringSchema(description: String): JsonObject = buildJsonObject {
             put("type", "STRING")
+            put("description", description)
+        }
+
+        private fun intArraySchema(description: String): JsonObject = buildJsonObject {
+            put("type", "ARRAY")
+            put("items", buildJsonObject { put("type", "INTEGER") })
+            put("description", description)
+        }
+
+        private fun stringArraySchema(description: String): JsonObject = buildJsonObject {
+            put("type", "ARRAY")
+            put("items", buildJsonObject { put("type", "STRING") })
             put("description", description)
         }
 
@@ -409,6 +820,115 @@ class GeminiStylistService(
             put("format", "enum")
             put("enum", JsonArray(values.map { JsonPrimitive(it) }))
             put("description", description)
+        }
+
+        internal fun stripMarkdownFences(text: String): String {
+            val trimmed = text.trim()
+            if (!trimmed.startsWith("```")) return trimmed
+            return trimmed
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+        }
+
+        internal fun parsePackingList(
+            rawText: String,
+            validIds: Set<Long>
+        ): PackingListResult {
+            val cleaned = stripMarkdownFences(rawText)
+            val parsed = runCatching {
+                json.decodeFromString<PackingListResult>(cleaned)
+            }.getOrElse { error ->
+                throw GeminiServiceException(
+                    message = "Failed to parse packing list JSON: ${error.message}",
+                    cause = error
+                )
+            }
+
+            val dayPlans = parsed.dayPlans.map { day ->
+                day.copy(
+                    dayLabel = day.dayLabel.trim().ifBlank { "Day" },
+                    outfitName = day.outfitName.trim().ifBlank { "Travel Look" },
+                    itemIds = day.itemIds.distinct().filter { it in validIds }
+                )
+            }
+            val packedIds = (parsed.packedItemIds + dayPlans.flatMap { it.itemIds })
+                .distinct()
+                .filter { it in validIds }
+            return parsed.copy(
+                summary = parsed.summary.trim(),
+                packedItemIds = packedIds,
+                dayPlans = dayPlans,
+                packingTips = parsed.packingTips.map { it.trim() }.filter { it.isNotBlank() }
+            )
+        }
+
+        internal fun parseWardrobeAnalysis(
+            rawText: String,
+            validIds: Set<Long>
+        ): WardrobeAnalysisResult {
+            val cleaned = stripMarkdownFences(rawText)
+            val parsed = runCatching {
+                json.decodeFromString<WardrobeAnalysisResult>(cleaned)
+            }.getOrElse { error ->
+                throw GeminiServiceException(
+                    message = "Failed to parse wardrobe gap analysis JSON: ${error.message}",
+                    cause = error
+                )
+            }
+
+            val normalizedItems = parsed.missingEssentials.map { gap ->
+                val normalizedPriority = when (gap.priority.trim().uppercase()) {
+                    "HIGH", "MEDIUM", "LOW" -> gap.priority.trim().uppercase()
+                    else -> "MEDIUM"
+                }
+                gap.copy(
+                    title = gap.title.trim().ifBlank { "Wardrobe Essential" },
+                    category = GarmentCategory.fromStringOrDefault(gap.category).name,
+                    priority = normalizedPriority,
+                    colorSuggestion = gap.colorSuggestion.trim().ifBlank { "Neutral" },
+                    whyNeeded = gap.whyNeeded.trim(),
+                    pairsWellWithIds = gap.pairsWellWithIds.distinct().filter { it in validIds }
+                )
+            }
+            return parsed.copy(
+                wardrobeScore = parsed.wardrobeScore.coerceIn(0, 100),
+                styleSummary = parsed.styleSummary.trim(),
+                strengths = parsed.strengths.map { it.trim() }.filter { it.isNotBlank() },
+                missingEssentials = normalizedItems,
+                overrepresentedAreas = parsed.overrepresentedAreas.map { it.trim() }.filter { it.isNotBlank() },
+                seasonalNotes = parsed.seasonalNotes.trim()
+            )
+        }
+
+        internal fun parsePurchaseEvaluation(
+            rawText: String,
+            validIds: Set<Long>
+        ): PurchaseEvaluationResult {
+            val cleaned = stripMarkdownFences(rawText)
+            val parsed = runCatching {
+                json.decodeFromString<PurchaseEvaluationResult>(cleaned)
+            }.getOrElse { error ->
+                throw GeminiServiceException(
+                    message = "Failed to parse purchase evaluation JSON: ${error.message}",
+                    cause = error
+                )
+            }
+            val normalizedVerdict = when (parsed.verdict.trim().uppercase()) {
+                "BUY", "CONSIDER", "SKIP" -> parsed.verdict.trim().uppercase()
+                else -> "CONSIDER"
+            }
+            return parsed.copy(
+                verdict = normalizedVerdict,
+                compatibilityScore = parsed.compatibilityScore.coerceIn(0, 100),
+                similarItemIds = parsed.similarItemIds.distinct().filter { it in validIds },
+                matchingItemIds = parsed.matchingItemIds.distinct().filter { it in validIds },
+                estimatedNewOutfits = parsed.estimatedNewOutfits.coerceAtLeast(0),
+                reasoning = parsed.reasoning.trim(),
+                detectedItem = parsed.detectedItem.normalized()
+            )
         }
 
         internal fun extractResponseText(rawBody: String): String {
@@ -469,10 +989,6 @@ class GeminiStylistService(
                 msg.contains("API key not valid", ignoreCase = true)
         }
 
-        /**
-         * Retries HTTP 429 / RESOURCE_EXHAUSTED responses with exponential backoff.
-         * Non-429 errors (e.g. invalid API key 401/403 or bad request 400) fail immediately.
-         */
         internal suspend fun <T> executeWith429Backoff(
             maxRetries: Int = 4,
             initialDelayMs: Long = 4_000L,

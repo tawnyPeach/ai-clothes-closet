@@ -2,7 +2,9 @@ package com.aicloset.app
 
 import com.aicloset.app.data.ai.GarmentTagResult
 import com.aicloset.app.data.local.GarmentConverters
+import com.aicloset.app.data.local.GarmentEntity
 import com.aicloset.app.data.local.GarmentImageProcessor
+import com.aicloset.app.data.local.displayImagePath
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentFit
 import com.aicloset.app.domain.model.GarmentFormality
@@ -90,5 +92,42 @@ class GarmentDomainTest {
         assertEquals(1, GarmentImageProcessor.computeInSampleSize(1200, 900, 1024))
         assertEquals(2, GarmentImageProcessor.computeInSampleSize(4000, 3000, 1024))
         assertEquals(4, GarmentImageProcessor.computeInSampleSize(8192, 6144, 1024))
+    }
+
+    @Test
+    fun garmentConverters_roundTripsLongIdListAndHandlesInvalidJson() {
+        val converters = GarmentConverters()
+        val ids = listOf(1L, 42L, 999L)
+        val encoded = converters.fromLongList(ids)
+        assertEquals(ids, converters.toLongList(encoded))
+        assertEquals(emptyList<Long>(), converters.toLongList("bad-json"))
+    }
+
+    @Test
+    fun displayImagePath_respectsUseOriginalToggleWithSafeFallback() {
+        val cutoutItem = GarmentEntity(
+            id = 1L,
+            imagePath = "/files/cutout.png",
+            originalImagePath = "/files/orig.png",
+            name = "Tee",
+            category = "TOP",
+            subcategory = "t-shirt",
+            primaryColor = "White",
+            material = "Cotton",
+            formality = "CASUAL",
+            seasons = listOf("SUMMER"),
+            fit = "REGULAR",
+            maxWearsBeforeWash = 1,
+            useOriginalImage = false
+        )
+        assertEquals("/files/cutout.png", cutoutItem.displayImagePath())
+        assertEquals(
+            "/files/orig.png",
+            cutoutItem.copy(useOriginalImage = true).displayImagePath()
+        )
+        assertEquals(
+            "/files/cutout.png",
+            cutoutItem.copy(useOriginalImage = true, originalImagePath = "").displayImagePath()
+        )
     }
 }

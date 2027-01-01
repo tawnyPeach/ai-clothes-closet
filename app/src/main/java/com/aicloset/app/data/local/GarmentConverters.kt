@@ -17,4 +17,15 @@ class GarmentConverters {
         return runCatching { json.decodeFromString<List<String>>(value) }
             .getOrElse { emptyList() }
     }
+
+    @TypeConverter
+    fun fromLongList(value: List<Long>?): String =
+        json.encodeToString(value ?: emptyList())
+
+    @TypeConverter
+    fun toLongList(value: String?): List<Long> {
+        if (value.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<Long>>(value) }
+            .getOrElse { emptyList() }
+    }
 }

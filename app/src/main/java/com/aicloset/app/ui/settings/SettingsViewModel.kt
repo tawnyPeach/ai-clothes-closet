@@ -1,17 +1,24 @@
 package com.aicloset.app.ui.settings
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.aicloset.app.data.ai.ApiKeyTestResult
+import com.aicloset.app.data.local.StyleFeedbackEntity
 import com.aicloset.app.data.repository.ClosetRepository
 import com.aicloset.app.domain.model.DefaultLocations
+import com.aicloset.app.domain.model.GeocodingCity
 import com.aicloset.app.domain.model.LocationPreset
 import com.aicloset.app.domain.model.SupportedGeminiModels
 import com.aicloset.app.domain.model.UserSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -20,6 +27,15 @@ data class SettingsUiState(
     val cityName: String = DefaultLocations.DEFAULT_CITY,
     val latitudeText: String = DefaultLocations.DEFAULT_LATITUDE.toString(),
     val longitudeText: String = DefaultLocations.DEFAULT_LONGITUDE.toString(),
+    val styleNotes: String = "",
+    val currencySymbol: String = "MAD",
+    val isTestingKey: Boolean = false,
+    val apiKeyTestResult: ApiKeyTestResult? = null,
+    val citySearchQuery: String = "",
+    val citySearchResults: List<GeocodingCity> = emptyList(),
+    val isSearchingCities: Boolean = false,
+    val feedbackHistory: List<StyleFeedbackEntity> = emptyList(),
+    val isBackingUp: Boolean = false,
     val validationError: String? = null,
     val snackbarMessage: String? = null,
     val isLoaded: Boolean = false
@@ -29,48 +45,115 @@ class SettingsViewModel(
     private val repository: ClosetRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
-    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    private val localState = MutableStateFlow(SettingsUiState())
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        localState,
+        repository.feedbackFlow
+    ) { local, feedback ->
+        local.copy(feedbackHistory = feedback)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SettingsUiState()
+    )
 
     init {
         viewModelScope.launch {
             val saved = repository.settingsFlow.first()
-            _uiState.value = SettingsUiState(
+            localState.value = localState.value.copy(
                 apiKey = saved.geminiApiKey,
                 selectedModel = saved.selectedModel,
                 cityName = saved.cityName,
                 latitudeText = saved.latitude.toString(),
                 longitudeText = saved.longitude.toString(),
+                styleNotes = saved.styleNotes,
+                currencySymbol = saved.currencySymbol,
                 isLoaded = true
             )
         }
     }
 
     fun onApiKeyChanged(value: String) {
-        _uiState.value = _uiState.value.copy(apiKey = value, validationError = null)
+        localState.value = localState.value.copy(
+            apiKey = value,
+            apiKeyTestResult = null,
+            validationError = null
+        )
     }
 
     fun onModelSelected(modelId: String) {
-        _uiState.value = _uiState.value.copy(
+        localState.value = localState.value.copy(
             selectedModel = SupportedGeminiModels.normalize(modelId),
+            apiKeyTestResult = null,
+            validationError = null
+        )
+    }
+
+    fun testApiKey() {
+        val current = localState.value
+        if (current.isTestingKey) return
+        viewModelScope.launch {
+            localState.value = current.copy(isTestingKey = true, apiKeyTestResult = null)
+            val result = repository.testApiKey(current.apiKey, current.selectedModel)
+            localState.value = localState.value.copy(
+                isTestingKey = false,
+                apiKeyTestResult = result
+            )
+        }
+    }
+
+    fun onCitySearchQueryChanged(value: String) {
+        localState.value = localState.value.copy(citySearchQuery = value)
+    }
+
+    fun searchCities() {
+        val query = localState.value.citySearchQuery.trim()
+        if (query.length < 2) return
+        viewModelScope.launch {
+            localState.value = localState.value.copy(isSearchingCities = true)
+            val results = runCatching { repository.searchCities(query) }.getOrDefault(emptyList())
+            localState.value = localState.value.copy(
+                citySearchResults = results,
+                isSearchingCities = false,
+                snackbarMessage = if (results.isEmpty()) "No cities found for \"$query\"." else null
+            )
+        }
+    }
+
+    fun applyGeocodingCity(city: GeocodingCity) {
+        localState.value = localState.value.copy(
+            cityName = city.name,
+            latitudeText = city.latitude.toString(),
+            longitudeText = city.longitude.toString(),
+            citySearchResults = emptyList(),
+            citySearchQuery = city.displayLabel,
             validationError = null
         )
     }
 
     fun onCityNameChanged(value: String) {
-        _uiState.value = _uiState.value.copy(cityName = value, validationError = null)
+        localState.value = localState.value.copy(cityName = value, validationError = null)
     }
 
     fun onLatitudeChanged(value: String) {
-        _uiState.value = _uiState.value.copy(latitudeText = value, validationError = null)
+        localState.value = localState.value.copy(latitudeText = value, validationError = null)
     }
 
     fun onLongitudeChanged(value: String) {
-        _uiState.value = _uiState.value.copy(longitudeText = value, validationError = null)
+        localState.value = localState.value.copy(longitudeText = value, validationError = null)
+    }
+
+    fun onStyleNotesChanged(value: String) {
+        localState.value = localState.value.copy(styleNotes = value)
+    }
+
+    fun onCurrencySelected(currency: String) {
+        localState.value = localState.value.copy(currencySymbol = currency)
     }
 
     fun applyLocationPreset(preset: LocationPreset) {
-        _uiState.value = _uiState.value.copy(
+        localState.value = localState.value.copy(
             cityName = preset.cityName,
             latitudeText = preset.latitude.toString(),
             longitudeText = preset.longitude.toString(),
@@ -79,16 +162,16 @@ class SettingsViewModel(
     }
 
     fun saveSettings() {
-        val current = _uiState.value
+        val current = localState.value
         val lat = current.latitudeText.trim().replace(",", ".").toDoubleOrNull()
         val lon = current.longitudeText.trim().replace(",", ".").toDoubleOrNull()
 
         if (lat == null || lat !in -90.0..90.0) {
-            _uiState.value = current.copy(validationError = "Latitude must be a number between -90 and 90.")
+            localState.value = current.copy(validationError = "Latitude must be a number between -90 and 90.")
             return
         }
         if (lon == null || lon !in -180.0..180.0) {
-            _uiState.value = current.copy(validationError = "Longitude must be a number between -180 and 180.")
+            localState.value = current.copy(validationError = "Longitude must be a number between -180 and 180.")
             return
         }
 
@@ -100,10 +183,12 @@ class SettingsViewModel(
                     selectedModel = SupportedGeminiModels.normalize(current.selectedModel),
                     cityName = cleanCity,
                     latitude = lat,
-                    longitude = lon
+                    longitude = lon,
+                    styleNotes = current.styleNotes.trim(),
+                    currencySymbol = current.currencySymbol
                 )
             )
-            _uiState.value = _uiState.value.copy(
+            localState.value = localState.value.copy(
                 apiKey = current.apiKey.trim(),
                 cityName = cleanCity,
                 validationError = null,
@@ -112,8 +197,72 @@ class SettingsViewModel(
         }
     }
 
+    fun deleteFeedback(entry: StyleFeedbackEntity) {
+        viewModelScope.launch {
+            repository.deleteFeedback(entry)
+        }
+    }
+
+    fun clearAllFeedback() {
+        viewModelScope.launch {
+            repository.clearAllFeedback()
+            localState.value = localState.value.copy(snackbarMessage = "Cleared learned outfit feedback.")
+        }
+    }
+
+    fun exportBackup(destinationUri: Uri) {
+        if (localState.value.isBackingUp) return
+        viewModelScope.launch {
+            localState.value = localState.value.copy(isBackingUp = true)
+            try {
+                val summary = repository.exportBackup(destinationUri)
+                localState.value = localState.value.copy(
+                    isBackingUp = false,
+                    snackbarMessage = "Backup saved: ${summary.garmentCount} items, ${summary.imageFileCount} images, ${summary.savedOutfitCount} looks."
+                )
+            } catch (ce: CancellationException) {
+                localState.value = localState.value.copy(isBackingUp = false)
+                throw ce
+            } catch (error: Throwable) {
+                localState.value = localState.value.copy(
+                    isBackingUp = false,
+                    snackbarMessage = "Backup failed: ${error.message ?: "Unknown error"}"
+                )
+            }
+        }
+    }
+
+    fun restoreBackup(sourceUri: Uri) {
+        if (localState.value.isBackingUp) return
+        viewModelScope.launch {
+            localState.value = localState.value.copy(isBackingUp = true)
+            try {
+                val summary = repository.restoreBackup(sourceUri)
+                val saved = repository.getCurrentSettings()
+                localState.value = localState.value.copy(
+                    isBackingUp = false,
+                    selectedModel = saved.selectedModel,
+                    cityName = saved.cityName,
+                    latitudeText = saved.latitude.toString(),
+                    longitudeText = saved.longitude.toString(),
+                    styleNotes = saved.styleNotes,
+                    currencySymbol = saved.currencySymbol,
+                    snackbarMessage = "Restored ${summary.garmentCount} items, ${summary.savedOutfitCount} looks, ${summary.wearLogCount} logs."
+                )
+            } catch (ce: CancellationException) {
+                localState.value = localState.value.copy(isBackingUp = false)
+                throw ce
+            } catch (error: Throwable) {
+                localState.value = localState.value.copy(
+                    isBackingUp = false,
+                    snackbarMessage = "Restore failed: ${error.message ?: "Invalid archive"}"
+                )
+            }
+        }
+    }
+
     fun consumeSnackbar() {
-        _uiState.value = _uiState.value.copy(snackbarMessage = null)
+        localState.value = localState.value.copy(snackbarMessage = null)
     }
 
     class Factory(

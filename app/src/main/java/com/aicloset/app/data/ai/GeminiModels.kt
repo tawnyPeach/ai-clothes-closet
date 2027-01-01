@@ -68,6 +68,13 @@ data class CompactClosetItemDto(
 )
 
 @Serializable
+data class WearHistoryPromptItem(
+    val date: String,
+    val outfitName: String,
+    val itemIds: List<Long>
+)
+
+@Serializable
 data class OutfitSuggestionDto(
     val outfitName: String = "Daily Outfit",
     val itemIds: List<Long> = emptyList(),
@@ -77,6 +84,58 @@ data class OutfitSuggestionDto(
 @Serializable
 data class OutfitSuggestionsResponse(
     val outfits: List<OutfitSuggestionDto> = emptyList()
+)
+
+data class ApiKeyTestResult(
+    val success: Boolean,
+    val message: String
+)
+
+@Serializable
+data class PackingDayPlanDto(
+    val dayLabel: String = "Day",
+    val outfitName: String = "Travel Look",
+    val itemIds: List<Long> = emptyList()
+)
+
+@Serializable
+data class PackingListResult(
+    val summary: String = "",
+    val packedItemIds: List<Long> = emptyList(),
+    val dayPlans: List<PackingDayPlanDto> = emptyList(),
+    val packingTips: List<String> = emptyList()
+)
+
+@Serializable
+data class WardrobeGapItemDto(
+    val title: String = "Essential Item",
+    val category: String = GarmentCategory.TOP.name,
+    val priority: String = "MEDIUM",
+    val colorSuggestion: String = "Neutral",
+    val whyNeeded: String = "",
+    val pairsWellWithIds: List<Long> = emptyList()
+)
+
+@Serializable
+data class WardrobeAnalysisResult(
+    val wardrobeScore: Int = 50,
+    val styleSummary: String = "",
+    val strengths: List<String> = emptyList(),
+    val missingEssentials: List<WardrobeGapItemDto> = emptyList(),
+    val overrepresentedAreas: List<String> = emptyList(),
+    val seasonalNotes: String = ""
+)
+
+@Serializable
+data class PurchaseEvaluationResult(
+    val verdict: String = "CONSIDER",
+    val compatibilityScore: Int = 50,
+    val duplicateWarning: Boolean = false,
+    val similarItemIds: List<Long> = emptyList(),
+    val matchingItemIds: List<Long> = emptyList(),
+    val estimatedNewOutfits: Int = 0,
+    val reasoning: String = "",
+    val detectedItem: GarmentTagResult = GarmentTagResult()
 )
 
 // Internal DTOs matching the official Gemini Developer REST API (v1beta/models/{model}:generateContent)

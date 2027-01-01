@@ -2,6 +2,7 @@ package com.aicloset.app
 
 import com.aicloset.app.data.remote.WeatherService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OpenMeteoParserTest {
@@ -71,5 +72,50 @@ class OpenMeteoParserTest {
         assertEquals(70, snapshot.precipitationProbability)
         assertEquals(18.0, snapshot.apparentTemperatureC, 0.001)
         assertEquals("Rain", snapshot.conditionLabel)
+    }
+
+    @Test
+    fun parseGeocodingResponse_parsesCitiesAndHandlesEmptyResults() {
+        val validJson = """
+            {
+              "results": [
+                {
+                  "name": "Marrakesh",
+                  "latitude": 31.63416,
+                  "longitude": -7.99994,
+                  "country": "Morocco",
+                  "admin1": "Marrakesh-Safi"
+                }
+              ]
+            }
+        """.trimIndent()
+        val cities = WeatherService.parseGeocodingResponse(validJson)
+        assertEquals(1, cities.size)
+        assertEquals("Marrakesh", cities[0].name)
+        assertEquals("Marrakesh, Marrakesh-Safi, Morocco", cities[0].displayLabel)
+
+        val emptyCities = WeatherService.parseGeocodingResponse("""{"generationtime_ms":0.07}""")
+        assertTrue(emptyCities.isEmpty())
+    }
+
+    @Test
+    fun parseMultiDayForecastResponse_parsesDailyArray() {
+        val raw = """
+            {
+              "daily": {
+                "time": ["2027-01-02", "2027-01-03"],
+                "weather_code": [0, 61],
+                "temperature_2m_max": [21.5, 17.0],
+                "temperature_2m_min": [11.0, 9.5],
+                "precipitation_probability_max": [5, 75]
+              }
+            }
+        """.trimIndent()
+        val forecast = WeatherService.parseMultiDayForecastResponse(raw, "Marrakesh")
+        assertEquals("Marrakesh", forecast.locationLabel)
+        assertEquals(2, forecast.days.size)
+        assertEquals("Clear sky", forecast.days[0].conditionLabel)
+        assertEquals(75, forecast.days[1].precipitationProbabilityMax)
+        assertEquals("Rain", forecast.days[1].conditionLabel)
     }
 }

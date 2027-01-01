@@ -17,7 +17,13 @@ interface GarmentDao {
     @Query("SELECT * FROM garments ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<GarmentEntity>>
 
-    @Query("SELECT * FROM garments WHERE status IN ('CLEAN', 'WORN') ORDER BY createdAt DESC")
+    @Query("SELECT * FROM garments ORDER BY createdAt DESC")
+    suspend fun getAllSnapshot(): List<GarmentEntity>
+
+    @Query("SELECT * FROM garments WHERE closetSection = 'ACTIVE' ORDER BY createdAt DESC")
+    suspend fun getActiveGarments(): List<GarmentEntity>
+
+    @Query("SELECT * FROM garments WHERE status IN ('CLEAN', 'WORN') AND closetSection = 'ACTIVE' ORDER BY createdAt DESC")
     suspend fun getWearableGarments(): List<GarmentEntity>
 
     @Query("SELECT * FROM garments WHERE id IN (:ids)")
@@ -29,11 +35,17 @@ interface GarmentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(garment: GarmentEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(garments: List<GarmentEntity>)
+
     @Update
     suspend fun update(garment: GarmentEntity)
 
     @Delete
     suspend fun delete(garment: GarmentEntity)
+
+    @Query("DELETE FROM garments")
+    suspend fun deleteAll()
 
     @Query("UPDATE garments SET status = 'CLEAN', wearCount = 0 WHERE status = 'IN_LAUNDRY'")
     suspend fun resetAllLaundry(): Int
