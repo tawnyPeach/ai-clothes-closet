@@ -1,0 +1,27 @@
+package com.aicloset.app.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.aicloset.app.domain.model.GarmentStatus
+
+@Entity(tableName = "garments")
+data class GarmentEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val imagePath: String,
+    val originalImagePath: String,
+    val name: String,
+    val category: String,
+    val subcategory: String,
+    val primaryColor: String,
+    val secondaryColor: String? = null,
+    val material: String,
+    val formality: String,
+    val seasons: List<String>,
+    val fit: String,
+    val status: String = GarmentStatus.CLEAN.name,
+    val wearCount: Int = 0,
+    val maxWearsBeforeWash: Int,
+    val lastWornAt: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)

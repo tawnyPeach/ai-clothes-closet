@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist coat hanger silhouette -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,36 C54,31 58,28 62,31 C65,33.5 64,38 59,40.5 L54,43 L54,47"
+        android:strokeColor="#FAF8F5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,47 L28,67 C25.5,69 27,73 30.2,73 L77.8,73 C81,73 82.5,69 80,67 Z"
+        android:strokeColor="#FAF8F5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.5" />
+    <!-- Subtle sparkle dot representing AI styling -->
+    <path
+        android:fillColor="#E3C39D"
+        android:pathData="M73,30 L74.7,34.3 L79,36 L74.7,37.7 L73,42 L71.3,37.7 L67,36 L71.3,34.3 Z" />
+</vector>
