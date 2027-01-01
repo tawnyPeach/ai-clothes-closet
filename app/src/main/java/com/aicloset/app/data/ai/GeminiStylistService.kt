@@ -7,34 +7,43 @@ import com.aicloset.app.domain.model.GarmentFormality
 import com.aicloset.app.domain.model.GarmentSeason
 import com.aicloset.app.domain.model.SupportedGeminiModels
 import com.aicloset.app.domain.model.WeatherSnapshot
-import com.google.genai.kotlin.Client
-import com.google.genai.kotlin.GenAiApiException
-import com.google.genai.kotlin.types.Blob
-import com.google.genai.kotlin.types.Content
-import com.google.genai.kotlin.types.GenerateContentConfig
-import com.google.genai.kotlin.types.HttpOptions
-import com.google.genai.kotlin.types.Part
-import com.google.genai.kotlin.types.Schema
-import com.google.genai.kotlin.types.Type
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.Closeable
+import java.util.Base64
 import java.util.Locale
 import kotlin.math.min
 
 /**
- * Isolates all calls to the official Google Gen AI Kotlin SDK.
+ * Isolates all calls to the official Gemini Developer REST API (v1beta generateContent).
+ *
+ * Calling the REST API via Ktor allows user-supplied API keys stored locally in DataStore
+ * (BYOK, no backend server) to work on Android without hitting google-genai-kotlin-android's
+ * hardcoded runtime block against client-side API keys.
  */
-class GeminiStylistService {
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-        coerceInputValues = true
-    }
+class GeminiStylistService(
+    private val httpClient: HttpClient = createDefaultHttpClient()
+) : Closeable {
 
     suspend fun analyzeGarmentImage(
         apiKey: String,
@@ -47,44 +56,51 @@ class GeminiStylistService {
         if (trimmedKey.isBlank()) throw MissingApiKeyException()
 
         val selectedModel = SupportedGeminiModels.normalize(model)
+        val encodedImage = Base64.getEncoder().encodeToString(imageBytes)
 
-        executeWith429Backoff(onRetry = onRetry) {
-            Client(
-                apiKey = trimmedKey,
-                httpOptions = HttpOptions(timeout = REQUEST_TIMEOUT_MS)
-            ).use { client ->
-                val content = Content(
+        val request = GeminiGenerateContentRequest(
+            systemInstruction = GeminiContentDto(
+                parts = listOf(GeminiPartDto(text = TAGGING_SYSTEM_INSTRUCTION))
+            ),
+            contents = listOf(
+                GeminiContentDto(
                     role = "user",
                     parts = listOf(
-                        Part(text = TAGGING_PROMPT),
-                        Part(inlineData = Blob(mimeType = mimeType, data = imageBytes))
+                        GeminiPartDto(text = TAGGING_PROMPT),
+                        GeminiPartDto(
+                            inlineData = GeminiBlobDto(
+                                mimeType = mimeType,
+                                data = encodedImage
+                            )
+                        )
                     )
                 )
-                val config = GenerateContentConfig(
-                    systemInstruction = Content.fromText(TAGGING_SYSTEM_INSTRUCTION),
-                    temperature = 0.2,
-                    responseMimeType = "application/json",
-                    responseSchema = GARMENT_TAG_SCHEMA
-                )
-                val response = client.models.generateContent(
-                    model = selectedModel,
-                    content = content,
-                    config = config
-                )
-                val rawText = response.text?.trim()
-                    ?: throw GeminiServiceException(message = "Gemini returned an empty garment analysis.")
-                val cleanedJson = stripMarkdownFences(rawText)
-                val parsed = runCatching {
-                    json.decodeFromString<GarmentTagResult>(cleanedJson)
-                }.getOrElse { error ->
-                    throw GeminiServiceException(
-                        message = "Failed to parse garment metadata JSON: ${error.message}",
-                        cause = error
-                    )
-                }
-                parsed.normalized()
-            }
+            ),
+            generationConfig = GeminiGenerationConfigDto(
+                temperature = 0.2,
+                responseMimeType = "application/json",
+                responseSchema = GARMENT_TAG_SCHEMA
+            )
+        )
+
+        val rawText = executeWith429Backoff(onRetry = onRetry) {
+            postGenerateContent(
+                apiKey = trimmedKey,
+                model = selectedModel,
+                request = request
+            )
         }
+
+        val cleanedJson = stripMarkdownFences(rawText)
+        val parsed = runCatching {
+            json.decodeFromString<GarmentTagResult>(cleanedJson)
+        }.getOrElse { error ->
+            throw GeminiServiceException(
+                message = "Failed to parse garment metadata JSON: ${error.message}",
+                cause = error
+            )
+        }
+        parsed.normalized()
     }
 
     suspend fun suggestOutfits(
@@ -154,50 +170,81 @@ class GeminiStylistService {
             - Keep each outfit's reasoning to 2 concise sentences covering color harmony, weather fit, and layering.
         """.trimIndent()
 
-        executeWith429Backoff(onRetry = onRetry) {
-            Client(
+        val request = GeminiGenerateContentRequest(
+            systemInstruction = GeminiContentDto(
+                parts = listOf(GeminiPartDto(text = STYLIST_SYSTEM_INSTRUCTION))
+            ),
+            contents = listOf(
+                GeminiContentDto(
+                    role = "user",
+                    parts = listOf(GeminiPartDto(text = prompt))
+                )
+            ),
+            generationConfig = GeminiGenerationConfigDto(
+                temperature = 0.7,
+                responseMimeType = "application/json",
+                responseSchema = OUTFITS_SCHEMA
+            )
+        )
+
+        val rawText = executeWith429Backoff(onRetry = onRetry) {
+            postGenerateContent(
                 apiKey = trimmedKey,
-                httpOptions = HttpOptions(timeout = REQUEST_TIMEOUT_MS)
-            ).use { client ->
-                val config = GenerateContentConfig(
-                    systemInstruction = Content.fromText(STYLIST_SYSTEM_INSTRUCTION),
-                    temperature = 0.7,
-                    responseMimeType = "application/json",
-                    responseSchema = OUTFITS_SCHEMA
-                )
-                val response = client.models.generateContent(
-                    model = selectedModel,
-                    text = prompt,
-                    config = config
-                )
-                val rawText = response.text?.trim()
-                    ?: throw GeminiServiceException(message = "Gemini returned empty outfit suggestions.")
-                val cleanedJson = stripMarkdownFences(rawText)
-                val parsed = runCatching {
-                    json.decodeFromString<OutfitSuggestionsResponse>(cleanedJson)
-                }.getOrElse { error ->
-                    throw GeminiServiceException(
-                        message = "Failed to parse outfit suggestions JSON: ${error.message}",
-                        cause = error
+                model = selectedModel,
+                request = request
+            )
+        }
+
+        val cleanedJson = stripMarkdownFences(rawText)
+        val parsed = runCatching {
+            json.decodeFromString<OutfitSuggestionsResponse>(cleanedJson)
+        }.getOrElse { error ->
+            throw GeminiServiceException(
+                message = "Failed to parse outfit suggestions JSON: ${error.message}",
+                cause = error
+            )
+        }
+
+        parsed.outfits
+            .mapNotNull { outfit ->
+                val filteredIds = outfit.itemIds.distinct().filter { it in validIds }
+                if (filteredIds.isEmpty()) {
+                    null
+                } else {
+                    outfit.copy(
+                        outfitName = outfit.outfitName.trim().ifBlank { "Styled Outfit" },
+                        itemIds = filteredIds,
+                        reasoning = outfit.reasoning.trim()
                     )
                 }
-
-                parsed.outfits
-                    .mapNotNull { outfit ->
-                        val filteredIds = outfit.itemIds.distinct().filter { it in validIds }
-                        if (filteredIds.isEmpty()) {
-                            null
-                        } else {
-                            outfit.copy(
-                                outfitName = outfit.outfitName.trim().ifBlank { "Styled Outfit" },
-                                itemIds = filteredIds,
-                                reasoning = outfit.reasoning.trim()
-                            )
-                        }
-                    }
-                    .take(3)
             }
+            .take(3)
+    }
+
+    private suspend fun postGenerateContent(
+        apiKey: String,
+        model: String,
+        request: GeminiGenerateContentRequest
+    ): String {
+        val url = "$GEMINI_API_BASE_URL/v1beta/models/$model:generateContent"
+        val bodyJson = json.encodeToString(request)
+
+        val response = httpClient.post(url) {
+            header("x-goog-api-key", apiKey)
+            contentType(ContentType.Application.Json)
+            setBody(bodyJson)
         }
+
+        val responseBody = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw parseApiError(response.status.value, responseBody)
+        }
+
+        return extractResponseText(responseBody)
+    }
+
+    override fun close() {
+        httpClient.close()
     }
 
     private fun stripMarkdownFences(text: String): String {
@@ -215,8 +262,26 @@ class GeminiStylistService {
         String.format(Locale.US, "%.1f°C", value)
 
     companion object {
-        private const val REQUEST_TIMEOUT_MS = 60_000
+        private const val GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com"
+        private const val REQUEST_TIMEOUT_MS = 60_000L
         const val BATCH_IMPORT_DELAY_MS = 4_000L
+
+        @OptIn(ExperimentalSerializationApi::class)
+        private val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            coerceInputValues = true
+            encodeDefaults = false
+            explicitNulls = false
+        }
+
+        private fun createDefaultHttpClient(): HttpClient = HttpClient(OkHttp) {
+            install(HttpTimeout) {
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+                connectTimeoutMillis = 15_000L
+                socketTimeoutMillis = REQUEST_TIMEOUT_MS
+            }
+        }
 
         private const val TAGGING_SYSTEM_INSTRUCTION =
             "You are a precise fashion cataloging assistant. Inspect a single garment photo and return only valid JSON matching the provided schema."
@@ -237,110 +302,163 @@ class GeminiStylistService {
         private const val STYLIST_SYSTEM_INSTRUCTION =
             "You are a sharp personal wardrobe stylist. Always return valid JSON matching the schema with exactly 3 wearable outfit suggestions. Keep each reasoning to 2 concise sentences covering color harmony, weather fit, and layering."
 
-        private val GARMENT_TAG_SCHEMA = Schema(
-            type = Type.OBJECT,
-            properties = mapOf(
-                "name" to Schema(
-                    type = Type.STRING,
-                    description = "Concise descriptive garment name, e.g. Olive Cotton Overshirt"
-                ),
-                "category" to Schema(
-                    type = Type.STRING,
-                    format = "enum",
-                    enum = GarmentCategory.entries.map { it.name },
-                    description = "Top-level garment category"
-                ),
-                "subcategory" to Schema(
-                    type = Type.STRING,
-                    description = "Specific lowercase type such as t-shirt, jeans, overshirt, sneakers"
-                ),
-                "primaryColor" to Schema(
-                    type = Type.STRING,
-                    description = "Primary color of the garment"
-                ),
-                "secondaryColor" to Schema(
-                    type = Type.STRING,
-                    nullable = true,
-                    description = "Secondary color if clearly visible, otherwise null"
-                ),
-                "material" to Schema(
-                    type = Type.STRING,
-                    description = "Likely primary fabric or material"
-                ),
-                "formality" to Schema(
-                    type = Type.STRING,
-                    format = "enum",
-                    enum = GarmentFormality.entries.map { it.name },
-                    description = "Formality level"
-                ),
-                "seasons" to Schema(
-                    type = Type.ARRAY,
-                    items = Schema(
-                        type = Type.STRING,
-                        format = "enum",
-                        enum = GarmentSeason.entries.map { it.name }
-                    ),
-                    description = "Applicable seasons for this garment"
-                ),
-                "fit" to Schema(
-                    type = Type.STRING,
-                    format = "enum",
-                    enum = GarmentFit.entries.map { it.name },
-                    description = "Garment silhouette or fit"
-                )
-            ),
-            required = listOf(
-                "name",
-                "category",
-                "subcategory",
-                "primaryColor",
-                "material",
-                "formality",
-                "seasons",
-                "fit"
-            )
-        )
-
-        private val OUTFITS_SCHEMA = Schema(
-            type = Type.OBJECT,
-            properties = mapOf(
-                "outfits" to Schema(
-                    type = Type.ARRAY,
-                    minItems = 1,
-                    maxItems = 3,
-                    description = "Exactly 3 curated outfits",
-                    items = Schema(
-                        type = Type.OBJECT,
-                        properties = mapOf(
-                            "outfitName" to Schema(
-                                type = Type.STRING,
-                                description = "Short memorable name for the outfit"
-                            ),
-                            "itemIds" to Schema(
-                                type = Type.ARRAY,
-                                items = Schema(type = Type.INTEGER),
-                                description = "Garment IDs from the provided closet inventory"
-                            ),
-                            "reasoning" to Schema(
-                                type = Type.STRING,
-                                description = "Two concise sentences on color harmony, weather fit, and layering"
-                            )
-                        ),
-                        required = listOf("outfitName", "itemIds", "reasoning")
+        private val GARMENT_TAG_SCHEMA: JsonObject = buildJsonObject {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                buildJsonObject {
+                    put("name", stringSchema("Concise descriptive garment name, e.g. Olive Cotton Overshirt"))
+                    put("category", enumSchema(GarmentCategory.entries.map { it.name }, "Top-level garment category"))
+                    put("subcategory", stringSchema("Specific lowercase type such as t-shirt, jeans, overshirt, sneakers"))
+                    put("primaryColor", stringSchema("Primary color of the garment"))
+                    put(
+                        "secondaryColor",
+                        buildJsonObject {
+                            put("type", "STRING")
+                            put("nullable", true)
+                            put("description", "Secondary color if clearly visible, otherwise null")
+                        }
                     )
+                    put("material", stringSchema("Likely primary fabric or material"))
+                    put("formality", enumSchema(GarmentFormality.entries.map { it.name }, "Formality level"))
+                    put(
+                        "seasons",
+                        buildJsonObject {
+                            put("type", "ARRAY")
+                            put("items", enumSchema(GarmentSeason.entries.map { it.name }, "Season"))
+                            put("description", "Applicable seasons for this garment")
+                        }
+                    )
+                    put("fit", enumSchema(GarmentFit.entries.map { it.name }, "Garment silhouette or fit"))
+                }
+            )
+            put(
+                "required",
+                JsonArray(
+                    listOf(
+                        "name",
+                        "category",
+                        "subcategory",
+                        "primaryColor",
+                        "material",
+                        "formality",
+                        "seasons",
+                        "fit"
+                    ).map { JsonPrimitive(it) }
                 )
-            ),
-            required = listOf("outfits")
-        )
+            )
+        }
+
+        private val OUTFITS_SCHEMA: JsonObject = buildJsonObject {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "outfits",
+                        buildJsonObject {
+                            put("type", "ARRAY")
+                            put("minItems", 1)
+                            put("maxItems", 3)
+                            put("description", "Exactly 3 curated outfits")
+                            put(
+                                "items",
+                                buildJsonObject {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        buildJsonObject {
+                                            put("outfitName", stringSchema("Short memorable name for the outfit"))
+                                            put(
+                                                "itemIds",
+                                                buildJsonObject {
+                                                    put("type", "ARRAY")
+                                                    put(
+                                                        "items",
+                                                        buildJsonObject { put("type", "INTEGER") }
+                                                    )
+                                                    put("description", "Garment IDs from the provided closet inventory")
+                                                }
+                                            )
+                                            put(
+                                                "reasoning",
+                                                stringSchema("Two concise sentences on color harmony, weather fit, and layering")
+                                            )
+                                        }
+                                    )
+                                    put(
+                                        "required",
+                                        JsonArray(listOf("outfitName", "itemIds", "reasoning").map { JsonPrimitive(it) })
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+            put("required", JsonArray(listOf(JsonPrimitive("outfits"))))
+        }
+
+        private fun stringSchema(description: String): JsonObject = buildJsonObject {
+            put("type", "STRING")
+            put("description", description)
+        }
+
+        private fun enumSchema(values: List<String>, description: String): JsonObject = buildJsonObject {
+            put("type", "STRING")
+            put("format", "enum")
+            put("enum", JsonArray(values.map { JsonPrimitive(it) }))
+            put("description", description)
+        }
+
+        internal fun extractResponseText(rawBody: String): String {
+            val parsed = runCatching {
+                json.decodeFromString<GeminiGenerateContentResponse>(rawBody)
+            }.getOrElse { error ->
+                throw GeminiServiceException(
+                    message = "Failed to decode Gemini response: ${error.message}",
+                    cause = error
+                )
+            }
+
+            val parts = parsed.candidates.firstOrNull()?.content?.parts.orEmpty()
+            val text = parts
+                .filter { it.thought != true }
+                .mapNotNull { it.text }
+                .joinToString("")
+                .trim()
+
+            if (text.isEmpty()) {
+                val blockReason = parsed.promptFeedback?.blockReason
+                val message = if (!blockReason.isNullOrBlank()) {
+                    "Gemini blocked the response ($blockReason)."
+                } else {
+                    "Gemini returned an empty response."
+                }
+                throw GeminiServiceException(message = message)
+            }
+            return text
+        }
+
+        internal fun parseApiError(statusCode: Int, rawBody: String): GeminiHttpException {
+            val envelope = runCatching {
+                json.decodeFromString<GeminiErrorEnvelope>(rawBody)
+            }.getOrNull()
+            val errorBody = envelope?.error
+            val status = errorBody?.status?.takeIf { it.isNotBlank() } ?: "HTTP_$statusCode"
+            val message = errorBody?.message?.takeIf { it.isNotBlank() }
+                ?: rawBody.trim().take(240).ifBlank { "Request failed with HTTP $statusCode." }
+            return GeminiHttpException(code = statusCode, status = status, message = message)
+        }
 
         internal fun isRateLimitError(throwable: Throwable): Boolean {
-            if (throwable is GenAiApiException && throwable.code == 429) return true
+            if (throwable is GeminiHttpException && throwable.code == 429) return true
             val msg = throwable.message.orEmpty()
             return msg.contains("429") || msg.contains("RESOURCE_EXHAUSTED", ignoreCase = true)
         }
 
         internal fun isAuthError(throwable: Throwable): Boolean {
-            if (throwable is GenAiApiException && (throwable.code == 401 || throwable.code == 403)) {
+            if (throwable is GeminiHttpException && (throwable.code == 401 || throwable.code == 403)) {
                 return true
             }
             if (throwable is GeminiServiceException && (throwable.statusCode == 401 || throwable.statusCode == 403)) {
@@ -381,7 +499,7 @@ class GeminiStylistService {
                         attempt++
                         onRetry?.invoke(attempt, waitMs)
                         delayFn(waitMs)
-                    } else if (error is GenAiApiException) {
+                    } else if (error is GeminiHttpException) {
                         throw GeminiServiceException(
                             statusCode = error.code,
                             message = error.message ?: "Gemini API error (${error.code}).",

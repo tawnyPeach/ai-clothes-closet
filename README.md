@@ -1,6 +1,6 @@
 # AI Closet
 
-An offline-first native Android wardrobe app built with Kotlin, Jetpack Compose, Material 3, Room, DataStore, ML Kit Subject Segmentation, Open-Meteo weather, and the official Google Gen AI Kotlin SDK. All wardrobe data and transparent PNG garment cutouts stay locally on your phone — no backend server required.
+An offline-first native Android wardrobe app built with Kotlin, Jetpack Compose, Material 3, Room, DataStore, ML Kit Subject Segmentation, Open-Meteo weather, and the Gemini Developer REST API (called directly via Ktor + `kotlinx.serialization` so your locally stored API key works without a backend server). All wardrobe data and transparent PNG garment cutouts stay locally on your phone.
 
 ## Features
 
@@ -28,7 +28,7 @@ An offline-first native Android wardrobe app built with Kotlin, Jetpack Compose,
 ```
 app/src/main/java/com/aicloset/app/
 ├── data/
-│   ├── ai/          # GeminiModels.kt, GeminiStylistService.kt (all Gemini SDK calls isolated here)
+│   ├── ai/          # GeminiModels.kt, GeminiStylistService.kt (Gemini v1beta REST API via Ktor)
 │   ├── local/       # Room DB, GarmentEntity, GarmentDao, SettingsDataStore, GarmentImageProcessor
 │   ├── remote/      # OpenMeteoDto.kt, WeatherService.kt (Ktor + kotlinx.serialization)
 │   └── repository/  # ClosetRepository.kt

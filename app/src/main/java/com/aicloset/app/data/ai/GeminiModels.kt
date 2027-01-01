@@ -5,6 +5,7 @@ import com.aicloset.app.domain.model.GarmentFit
 import com.aicloset.app.domain.model.GarmentFormality
 import com.aicloset.app.domain.model.GarmentSeason
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class GarmentTagResult(
@@ -77,6 +78,76 @@ data class OutfitSuggestionDto(
 data class OutfitSuggestionsResponse(
     val outfits: List<OutfitSuggestionDto> = emptyList()
 )
+
+// Internal DTOs matching the official Gemini Developer REST API (v1beta/models/{model}:generateContent)
+
+@Serializable
+internal data class GeminiGenerateContentRequest(
+    val systemInstruction: GeminiContentDto? = null,
+    val contents: List<GeminiContentDto>,
+    val generationConfig: GeminiGenerationConfigDto? = null
+)
+
+@Serializable
+internal data class GeminiContentDto(
+    val role: String? = null,
+    val parts: List<GeminiPartDto> = emptyList()
+)
+
+@Serializable
+internal data class GeminiPartDto(
+    val text: String? = null,
+    val inlineData: GeminiBlobDto? = null,
+    val thought: Boolean? = null
+)
+
+@Serializable
+internal data class GeminiBlobDto(
+    val mimeType: String,
+    val data: String
+)
+
+@Serializable
+internal data class GeminiGenerationConfigDto(
+    val temperature: Double? = null,
+    val responseMimeType: String? = null,
+    val responseSchema: JsonObject? = null
+)
+
+@Serializable
+internal data class GeminiGenerateContentResponse(
+    val candidates: List<GeminiCandidateDto> = emptyList(),
+    val promptFeedback: GeminiPromptFeedbackDto? = null
+)
+
+@Serializable
+internal data class GeminiCandidateDto(
+    val content: GeminiContentDto? = null,
+    val finishReason: String? = null
+)
+
+@Serializable
+internal data class GeminiPromptFeedbackDto(
+    val blockReason: String? = null
+)
+
+@Serializable
+internal data class GeminiErrorEnvelope(
+    val error: GeminiErrorBody? = null
+)
+
+@Serializable
+internal data class GeminiErrorBody(
+    val code: Int? = null,
+    val message: String? = null,
+    val status: String? = null
+)
+
+class GeminiHttpException(
+    val code: Int,
+    val status: String,
+    message: String
+) : RuntimeException("$code $status: $message")
 
 class MissingApiKeyException(
     message: String = "Please add your Gemini API key in Settings before using AI features."

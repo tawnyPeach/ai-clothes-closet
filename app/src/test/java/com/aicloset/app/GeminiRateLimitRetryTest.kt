@@ -1,9 +1,9 @@
 package com.aicloset.app
 
+import com.aicloset.app.data.ai.GeminiHttpException
 import com.aicloset.app.data.ai.GeminiRateLimitException
 import com.aicloset.app.data.ai.GeminiServiceException
 import com.aicloset.app.data.ai.GeminiStylistService
-import com.google.genai.kotlin.ClientException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,7 +27,7 @@ class GeminiRateLimitRetryTest {
         ) {
             calls++
             if (calls <= 3) {
-                throw ClientException(429, "RESOURCE_EXHAUSTED", "Quota exceeded")
+                throw GeminiHttpException(429, "RESOURCE_EXHAUSTED", "Quota exceeded")
             }
             "ok"
         }
@@ -51,7 +51,7 @@ class GeminiRateLimitRetryTest {
                 delayFn = { recordedDelays.add(it) }
             ) {
                 calls++
-                throw ClientException(429, "RESOURCE_EXHAUSTED", "Still throttled")
+                throw GeminiHttpException(429, "RESOURCE_EXHAUSTED", "Still throttled")
             }
             fail("Expected GeminiRateLimitException")
         } catch (expected: GeminiRateLimitException) {
@@ -73,7 +73,7 @@ class GeminiRateLimitRetryTest {
                 delayFn = { recordedDelays.add(it) }
             ) {
                 calls++
-                throw ClientException(401, "UNAUTHENTICATED", "API key not valid")
+                throw GeminiHttpException(401, "UNAUTHENTICATED", "API key not valid")
             }
             fail("Expected GeminiServiceException")
         } catch (expected: GeminiServiceException) {
@@ -81,5 +81,61 @@ class GeminiRateLimitRetryTest {
             assertTrue(recordedDelays.isEmpty())
             assertEquals(401, expected.statusCode)
         }
+    }
+
+    @Test
+    fun extractResponseText_skipsThinkingPartsAndConcatenatesJsonOutput() {
+        val rawBody = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "thought": true, "text": "Let me inspect the shirt color..." },
+                      { "text": "{\"name\":\"Olive " },
+                      { "text": "Overshirt\"}" }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        assertEquals(
+            "{\"name\":\"Olive Overshirt\"}",
+            GeminiStylistService.extractResponseText(rawBody)
+        )
+    }
+
+    @Test
+    fun parseApiError_extractsStatusAndMessageFromGoogleApiEnvelope() {
+        val body429 = """
+            {
+              "error": {
+                "code": 429,
+                "message": "Resource has been exhausted.",
+                "status": "RESOURCE_EXHAUSTED"
+              }
+            }
+        """.trimIndent()
+        val ex429 = GeminiStylistService.parseApiError(429, body429)
+        assertEquals(429, ex429.code)
+        assertEquals("RESOURCE_EXHAUSTED", ex429.status)
+        assertTrue(ex429.message.orEmpty().contains("Resource has been exhausted."))
+
+        val body401 = """
+            {
+              "error": {
+                "code": 401,
+                "message": "API key not valid.",
+                "status": "UNAUTHENTICATED"
+              }
+            }
+        """.trimIndent()
+        val ex401 = GeminiStylistService.parseApiError(401, body401)
+        assertEquals(401, ex401.code)
+        assertTrue(GeminiStylistService.isAuthError(ex401))
     }
 }

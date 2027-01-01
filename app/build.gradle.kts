@@ -93,10 +93,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
 
-    // Official Google Gen AI Kotlin SDK
-    implementation(libs.google.genai.kotlin)
-
-    // Ktor Client for Open-Meteo weather API + kotlinx.serialization
+    // Ktor Client for Gemini Developer REST API & Open-Meteo weather API + kotlinx.serialization
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.content.negotiation)
