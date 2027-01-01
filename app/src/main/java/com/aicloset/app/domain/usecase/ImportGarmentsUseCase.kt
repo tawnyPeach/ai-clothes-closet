@@ -23,6 +23,7 @@ class ImportGarmentsUseCase(
 ) {
     suspend operator fun invoke(
         uris: List<Uri>,
+        onItemProcessed: ((index: Int, succeeded: Boolean) -> Unit)? = null,
         onProgress: (BatchImportProgress) -> Unit
     ): BatchImportResult {
         if (uris.isEmpty()) {
@@ -128,6 +129,7 @@ class ImportGarmentsUseCase(
                 )
                 garmentDao.insert(entity)
                 completedCount++
+                onItemProcessed?.invoke(index, true)
             } catch (ce: CancellationException) {
                 if (processedCutoutPath != null || processedOriginalPath != null) {
                     imageProcessor.deleteGarmentFiles(
@@ -147,6 +149,8 @@ class ImportGarmentsUseCase(
                 lastError = error.message ?: "Failed to import item $displayIndex."
                 if (GeminiStylistService.isAuthError(error)) {
                     break
+                } else {
+                    onItemProcessed?.invoke(index, false)
                 }
             }
         }

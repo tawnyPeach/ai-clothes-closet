@@ -74,11 +74,37 @@ private data class ClosetFilterState(
     val status: GarmentStatus? = null
 )
 
+internal data class ImportWorkSnapshot(
+    val id: UUID,
+    val state: WorkInfo.State
+)
+
+internal object ImportWorkStateResolver {
+    fun selectActiveWork(infos: List<ImportWorkSnapshot>): ImportWorkSnapshot? =
+        infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
+            ?: infos.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
+            ?: infos.firstOrNull { it.state == WorkInfo.State.BLOCKED }
+
+    fun selectLatestFinishedWork(
+        infos: List<ImportWorkSnapshot>,
+        expectedWorkId: UUID?,
+        lastHandledId: UUID?
+    ): ImportWorkSnapshot? {
+        val candidate = if (expectedWorkId != null) {
+            infos.firstOrNull { it.id == expectedWorkId && it.state.isFinished }
+        } else {
+            infos.lastOrNull { it.state.isFinished }
+        }
+        return candidate?.takeIf { it.id != lastHandledId }
+    }
+}
+
 private data class ClosetBusyState(
     val isRetagging: Boolean = false,
     val isSavingBrush: Boolean = false,
     val isSavingManual: Boolean = false,
     val isReplacingPhoto: Boolean = false,
+    val isStagingImport: Boolean = false,
     val bulkRetagStatus: String? = null,
     val selectedGarmentIds: Set<Long> = emptySet(),
     val importProgress: BatchImportProgress = BatchImportProgress(),
@@ -95,6 +121,7 @@ class ClosetViewModel(
     private val busyState = MutableStateFlow(ClosetBusyState())
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: File? = null
+    private var expectedImportWorkId: UUID? = null
     private var lastHandledFinishedWorkId: UUID? = null
 
     init {
@@ -183,18 +210,19 @@ class ClosetViewModel(
             WorkManager.getInstance(appContext)
                 .getWorkInfosForUniqueWorkFlow(BatchImportWorker.UNIQUE_WORK_NAME)
                 .collect { infos ->
-                    val active = infos.firstOrNull {
-                        it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
-                    }
+                    val snapshots = infos.map { ImportWorkSnapshot(it.id, it.state) }
+                    val activeSnapshot = ImportWorkStateResolver.selectActiveWork(snapshots)
+                    val active = activeSnapshot?.let { snap -> infos.firstOrNull { it.id == snap.id } }
+
                     if (active != null) {
                         val p = active.progress
                         val current = p.getInt(BatchImportWorker.KEY_CURRENT_INDEX, 1)
                         val total = p.getInt(BatchImportWorker.KEY_TOTAL_COUNT, 0)
                         val stage = p.getString(BatchImportWorker.KEY_STAGE_MESSAGE)
-                            ?: if (active.state == WorkInfo.State.ENQUEUED) {
-                                "Queued background import…"
-                            } else {
-                                "Processing items in background…"
+                            ?: when (active.state) {
+                                WorkInfo.State.ENQUEUED -> "Queued background import…"
+                                WorkInfo.State.BLOCKED -> "Queued behind current import…"
+                                else -> "Processing items in background…"
                             }
                         val done = p.getInt(BatchImportWorker.KEY_COMPLETED, 0)
                         val failed = p.getInt(BatchImportWorker.KEY_FAILED, 0)
@@ -208,12 +236,23 @@ class ClosetViewModel(
                                 isRunning = true
                             )
                         )
+                    } else if (busyState.value.isStagingImport) {
+                        // Keep staging progress banner visible until the newly staged WorkRequest is enqueued.
+                        return@collect
                     } else {
-                        val finished = infos.firstOrNull { it.state.isFinished }
+                        val finishedSnapshot = ImportWorkStateResolver.selectLatestFinishedWork(
+                            infos = snapshots,
+                            expectedWorkId = expectedImportWorkId,
+                            lastHandledId = lastHandledFinishedWorkId
+                        )
+                        val finished = finishedSnapshot?.let { snap -> infos.firstOrNull { it.id == snap.id } }
                         val prevRunning = busyState.value.importProgress.isRunning
                         var message = busyState.value.snackbarMessage
-                        if (finished != null && finished.id != lastHandledFinishedWorkId && prevRunning) {
+                        if (finished != null && (prevRunning || finished.id == expectedImportWorkId)) {
                             lastHandledFinishedWorkId = finished.id
+                            if (finished.id == expectedImportWorkId) {
+                                expectedImportWorkId = null
+                            }
                             message = when (finished.state) {
                                 WorkInfo.State.SUCCEEDED -> {
                                     val imported = finished.outputData.getInt(BatchImportWorker.KEY_IMPORTED, 0)
@@ -418,6 +457,7 @@ class ClosetViewModel(
                     return@launch
                 }
                 busyState.value = busyState.value.copy(
+                    isStagingImport = true,
                     importProgress = BatchImportProgress(
                         currentIndex = 1,
                         totalCount = uris.size,
@@ -425,14 +465,18 @@ class ClosetViewModel(
                         isRunning = true
                     )
                 )
-                val stagedCount = repository.enqueueBackgroundBatchImport(uris)
+                val (stagedCount, workId) = repository.enqueueBackgroundBatchImport(uris)
+                expectedImportWorkId = workId
                 busyState.value = busyState.value.copy(
+                    isStagingImport = false,
                     snackbarMessage = "Started background import for $stagedCount photo${if (stagedCount == 1) "" else "s"}."
                 )
             } catch (ce: CancellationException) {
+                busyState.value = busyState.value.copy(isStagingImport = false)
                 throw ce
             } catch (error: Throwable) {
                 busyState.value = busyState.value.copy(
+                    isStagingImport = false,
                     importProgress = BatchImportProgress(isRunning = false),
                     snackbarMessage = error.message ?: "Unable to stage images for import."
                 )

@@ -151,7 +151,7 @@ fun SettingsScreen(
                     Column {
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "Private on-device storage · v2.1.1",
+                            text = "Private on-device storage · v2.1.2",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -156,15 +156,15 @@ class ClosetRepository(
         return count
     }
 
-    suspend fun enqueueBackgroundBatchImport(uris: List<Uri>): Int {
-        if (uris.isEmpty()) return 0
-        val stagedFiles = mutableListOf<java.io.File>()
+    suspend fun enqueueBackgroundBatchImport(uris: List<Uri>): Pair<Int, java.util.UUID> {
+        require(uris.isNotEmpty()) { "No images selected for import." }
+        val stagedFiles = mutableListOf<File>()
         try {
             for (uri in uris) {
                 stagedFiles.add(imageProcessor.stageUriForBackgroundImport(uri))
             }
-            BatchImportWorker.enqueue(appContext, stagedFiles.map { it.absolutePath })
-            return stagedFiles.size
+            val workId = BatchImportWorker.enqueue(appContext, stagedFiles.map { it.absolutePath })
+            return stagedFiles.size to workId
         } catch (error: Throwable) {
             imageProcessor.cleanupStagedImportFiles(stagedFiles)
             throw error

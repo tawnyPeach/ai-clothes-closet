@@ -1,8 +1,13 @@
-# AI Closet (v2.1.1) — Offline-First Native Android Wardrobe & Stylist
+# AI Closet (v2.1.2) — Offline-First Native Android Wardrobe & Stylist
 
 A complete, offline-first native Android AI Clothes Closet app built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room v3 (KSP)**, **WorkManager**, **Jetpack Glance Widgets**, **DataStore**, **ML Kit Subject Segmentation**, **Open-Meteo Weather & Geocoding**, and the **Gemini Developer REST API** (BYOK — no backend server required).
 
 All photos, transparent cutouts, wardrobe history, wear logs, and API settings stay strictly local on your device.
+
+## What's New in v2.1.2 (Background Import Reliability Fix)
+- **Foreground Service (`dataSync`) + Expedited Work:** Promotes `BatchImportWorker` to a proper `dataSync` foreground service so Android won't stall or kill multi-photo imports when you switch apps or lock your phone.
+- **Per-Item Checkpointing & Safe Resume:** Saves progress after each garment so OS preemption resumes cleanly from remaining photos instead of failing with a missing queue file; uses a separate completion notification ID and plain-text manifest.
+- **Direct `file://` Decoding & Smart Work Observation:** Decodes staged files directly via `File`/`FileInputStream`, uses `REPLACE` when idle, tracks the exact enqueued work ID, handles `BLOCKED` state, and adds a 1-tap **Notify** opt-in button on Android 13+.
 
 ## What's New in v2.1.1 (True-Color Accuracy Fix)
 - **Zero Pixel Color Editing:** Completely removed the v2.1.0 gray-world white-balance and dark-garment exposure boost so your original and Gemini/Nano Banana studio photos keep **100% untouched colors** (Studio Grey Cards is purely a UI display backdrop).

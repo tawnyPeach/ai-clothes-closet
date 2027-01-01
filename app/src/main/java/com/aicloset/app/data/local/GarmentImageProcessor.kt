@@ -28,8 +28,10 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -100,8 +102,14 @@ class GarmentImageProcessor(private val context: Context) {
     }
 
     suspend fun stageUriForBackgroundImport(uri: Uri): File = withContext(Dispatchers.IO) {
-        val stagedFile = File(importQueueDir, "staged_${UUID.randomUUID()}.img")
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        val ext = when (context.contentResolver.getType(uri)?.lowercase(Locale.US)) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/jpeg", "image/jpg" -> "jpg"
+            else -> "img"
+        }
+        val stagedFile = File(importQueueDir, "staged_${UUID.randomUUID()}.$ext")
+        openUriInputStream(uri)?.use { input ->
             FileOutputStream(stagedFile).use { output ->
                 input.copyTo(output)
                 output.flush()
@@ -550,8 +558,22 @@ class GarmentImageProcessor(private val context: Context) {
         return resized
     }
 
+    private fun openUriInputStream(uri: Uri): InputStream? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return null
+            val file = File(path)
+            return if (file.exists()) FileInputStream(file) else null
+        }
+        return context.contentResolver.openInputStream(uri)
+    }
+
     private fun decodeWithImageDecoder(uri: Uri): Bitmap {
-        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val filePath = if (uri.scheme.equals("file", ignoreCase = true)) uri.path else null
+        val source = if (filePath != null) {
+            ImageDecoder.createSource(File(filePath))
+        } else {
+            ImageDecoder.createSource(context.contentResolver, uri)
+        }
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = false
@@ -566,7 +588,7 @@ class GarmentImageProcessor(private val context: Context) {
 
     private fun decodeWithBitmapFactory(uri: Uri, targetMaxPx: Int): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val opened = context.contentResolver.openInputStream(uri)?.use { stream ->
+        val opened = openUriInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
             true
         } ?: false
@@ -580,13 +602,13 @@ class GarmentImageProcessor(private val context: Context) {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+            val sampled = openUriInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOptions)
             }
             if (sampled != null) return sampled
         }
 
-        return context.contentResolver.openInputStream(uri)?.use { stream ->
+        return openUriInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream)
         }
     }
@@ -602,7 +624,7 @@ class GarmentImageProcessor(private val context: Context) {
 
     private fun applyExifOrientation(uri: Uri, bitmap: Bitmap): Bitmap {
         val orientation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            openUriInputStream(uri)?.use { stream ->
                 ExifInterface(stream).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
