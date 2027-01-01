@@ -88,21 +88,11 @@ fun ClosetScreen(
 
     var showAddSheet by remember { mutableStateOf(false) }
     var editingGarment by remember { mutableStateOf<GarmentEntity?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val capturedUri = pendingCameraUri
-        val capturedFile = pendingCameraFile
-        pendingCameraUri = null
-        pendingCameraFile = null
-        if (success && capturedUri != null) {
-            viewModel.importImages(listOf(capturedUri))
-        } else {
-            capturedFile?.delete()
-        }
+        viewModel.onCameraCaptureResult(success)
     }
 
     val pickMultipleMediaLauncher = rememberLauncherForActivityResult(
@@ -383,9 +373,7 @@ fun ClosetScreen(
                     },
                     modifier = Modifier.clickable {
                         showAddSheet = false
-                        val (uri, file) = viewModel.createCameraCaptureUri()
-                        pendingCameraUri = uri
-                        pendingCameraFile = file
+                        val uri = viewModel.prepareCameraCapture()
                         takePictureLauncher.launch(uri)
                     }
                 )

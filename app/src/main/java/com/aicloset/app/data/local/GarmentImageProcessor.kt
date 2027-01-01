@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
@@ -56,10 +58,12 @@ class GarmentImageProcessor(private val context: Context) {
     }
 
     suspend fun processGarmentUri(uri: Uri): ProcessedGarmentImages = withContext(Dispatchers.IO) {
-        val decoded = decodeSampledBitmap(uri, MAX_DIMENSION_PX)
+        val rawLoaded = loadAndResizeBitmap(uri)
             ?: throw IOException("Unable to decode the selected image.")
-        val upright = applyExifOrientation(uri, decoded)
-        val resized = resizeToMaxDimension(upright, MAX_DIMENSION_PX)
+        val resized = ensureSoftwareArgb8888(rawLoaded)
+        if (resized !== rawLoaded && !rawLoaded.isRecycled) {
+            rawLoaded.recycle()
+        }
 
         val id = UUID.randomUUID().toString()
         val originalFile = File(garmentsDir, "orig_$id.png")
@@ -82,17 +86,11 @@ class GarmentImageProcessor(private val context: Context) {
         }
 
         // Release intermediate bitmaps promptly to avoid heap pressure during batch imports
-        if (finalBitmap !== resized && finalBitmap !== segmented) {
+        if (finalBitmap !== resized && finalBitmap !== segmented && !finalBitmap.isRecycled) {
             finalBitmap.recycle()
         }
         if (segmented != null && segmented !== resized && !segmented.isRecycled) {
             segmented.recycle()
-        }
-        if (upright !== decoded && upright !== resized && !upright.isRecycled) {
-            upright.recycle()
-        }
-        if (decoded !== resized && !decoded.isRecycled) {
-            decoded.recycle()
         }
         if (!resized.isRecycled) {
             resized.recycle()
@@ -184,28 +182,78 @@ class GarmentImageProcessor(private val context: Context) {
         return Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
     }
 
-    private fun decodeSampledBitmap(uri: Uri, targetMaxPx: Int): Bitmap? {
+    private fun loadAndResizeBitmap(uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching { decodeWithImageDecoder(uri) }.getOrNull()
+            if (decoded != null) {
+                val resized = resizeToMaxDimension(decoded, MAX_DIMENSION_PX)
+                if (resized !== decoded && !decoded.isRecycled) {
+                    decoded.recycle()
+                }
+                return resized
+            }
+        }
+
+        val fallback = decodeWithBitmapFactory(uri, MAX_DIMENSION_PX) ?: return null
+        val upright = applyExifOrientation(uri, fallback)
+        if (upright !== fallback && !fallback.isRecycled) {
+            fallback.recycle()
+        }
+        val resized = resizeToMaxDimension(upright, MAX_DIMENSION_PX)
+        if (resized !== upright && !upright.isRecycled) {
+            upright.recycle()
+        }
+        return resized
+    }
+
+    private fun decodeWithImageDecoder(uri: Uri): Bitmap {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = false
+            val srcW = info.size.width
+            val srcH = info.size.height
+            val (targetW, targetH) = computeScaledDimensions(srcW, srcH, MAX_DIMENSION_PX)
+            if (targetW < srcW || targetH < srcH) {
+                decoder.setTargetSize(targetW, targetH)
+            }
+        }
+    }
+
+    private fun decodeWithBitmapFactory(uri: Uri, targetMaxPx: Int): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+        val opened = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: return null
+            true
+        } ?: false
+        if (!opened) return null
 
         val srcW = boundsOptions.outWidth
         val srcH = boundsOptions.outHeight
-        if (srcW <= 0 || srcH <= 0) return null
-
-        var sampleSize = 1
-        while (max(srcW / sampleSize, srcH / sampleSize) > targetMaxPx * 2) {
-            sampleSize *= 2
+        if (srcW > 0 && srcH > 0) {
+            val sampleSize = computeInSampleSize(srcW, srcH, targetMaxPx)
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val sampled = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            }
+            if (sampled != null) return sampled
         }
 
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
         return context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOptions)
+            BitmapFactory.decodeStream(stream)
         }
+    }
+
+    private fun ensureSoftwareArgb8888(bitmap: Bitmap): Bitmap {
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        if (!isHardware && bitmap.config == Bitmap.Config.ARGB_8888) {
+            return bitmap
+        }
+        return bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
     }
 
     private fun applyExifOrientation(uri: Uri, bitmap: Bitmap): Bitmap {
@@ -240,11 +288,8 @@ class GarmentImageProcessor(private val context: Context) {
     }
 
     private fun resizeToMaxDimension(bitmap: Bitmap, maxDim: Int): Bitmap {
-        val maxSide = max(bitmap.width, bitmap.height)
-        if (maxSide <= maxDim) return bitmap
-        val scale = maxDim.toFloat() / maxSide.toFloat()
-        val targetW = max(1, (bitmap.width * scale).roundToInt())
-        val targetH = max(1, (bitmap.height * scale).roundToInt())
+        val (targetW, targetH) = computeScaledDimensions(bitmap.width, bitmap.height, maxDim)
+        if (targetW == bitmap.width && targetH == bitmap.height) return bitmap
         return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
     }
 
@@ -267,5 +312,33 @@ class GarmentImageProcessor(private val context: Context) {
         private const val CUTOUT_PADDING_PX = 12
         private const val ALPHA_THRESHOLD = 20
         private const val MIN_FOREGROUND_COVERAGE = 0.015
+
+        internal fun computeScaledDimensions(
+            srcWidth: Int,
+            srcHeight: Int,
+            maxDim: Int
+        ): Pair<Int, Int> {
+            val maxSide = max(srcWidth, srcHeight)
+            if (maxSide <= maxDim || srcWidth <= 0 || srcHeight <= 0 || maxDim <= 0) {
+                return srcWidth to srcHeight
+            }
+            val scale = maxDim.toFloat() / maxSide.toFloat()
+            val targetW = max(1, (srcWidth * scale).roundToInt())
+            val targetH = max(1, (srcHeight * scale).roundToInt())
+            return targetW to targetH
+        }
+
+        internal fun computeInSampleSize(
+            srcWidth: Int,
+            srcHeight: Int,
+            targetMaxPx: Int
+        ): Int {
+            if (srcWidth <= 0 || srcHeight <= 0 || targetMaxPx <= 0) return 1
+            var sampleSize = 1
+            while (max(srcWidth / sampleSize, srcHeight / sampleSize) > targetMaxPx * 2) {
+                sampleSize *= 2
+            }
+            return sampleSize
+        }
     }
 }

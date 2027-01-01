@@ -2,6 +2,7 @@ package com.aicloset.app
 
 import com.aicloset.app.data.ai.GarmentTagResult
 import com.aicloset.app.data.local.GarmentConverters
+import com.aicloset.app.data.local.GarmentImageProcessor
 import com.aicloset.app.domain.model.GarmentCategory
 import com.aicloset.app.domain.model.GarmentFit
 import com.aicloset.app.domain.model.GarmentFormality
@@ -74,5 +75,20 @@ class GarmentDomainTest {
         assertEquals(GarmentFormality.SMART_CASUAL.name, normalized.formality)
         assertEquals(listOf(GarmentSeason.AUTUMN.name, GarmentSeason.SPRING.name), normalized.seasons)
         assertEquals(GarmentFit.RELAXED.name, normalized.fit)
+    }
+
+    @Test
+    fun computeScaledDimensions_respectsAspectRatioAndMaxDimension() {
+        assertEquals(768 to 1024, GarmentImageProcessor.computeScaledDimensions(3000, 4000, 1024))
+        assertEquals(1024 to 768, GarmentImageProcessor.computeScaledDimensions(4000, 3000, 1024))
+        assertEquals(800 to 600, GarmentImageProcessor.computeScaledDimensions(800, 600, 1024))
+        assertEquals(1024 to 1024, GarmentImageProcessor.computeScaledDimensions(2048, 2048, 1024))
+    }
+
+    @Test
+    fun computeInSampleSize_scalesDownLargePhotosByPowersOfTwo() {
+        assertEquals(1, GarmentImageProcessor.computeInSampleSize(1200, 900, 1024))
+        assertEquals(2, GarmentImageProcessor.computeInSampleSize(4000, 3000, 1024))
+        assertEquals(4, GarmentImageProcessor.computeInSampleSize(8192, 6144, 1024))
     }
 }

@@ -33,6 +33,7 @@ class GeminiStylistService {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
 
     suspend fun analyzeGarmentImage(

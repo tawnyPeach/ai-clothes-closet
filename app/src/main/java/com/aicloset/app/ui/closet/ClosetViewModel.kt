@@ -54,6 +54,8 @@ class ClosetViewModel(
     private val importProgress = MutableStateFlow(BatchImportProgress())
     private val snackbarMessage = MutableStateFlow<String?>(null)
     private var importJob: Job? = null
+    private var pendingCameraUri: Uri? = null
+    private var pendingCameraFile: File? = null
 
     val uiState: StateFlow<ClosetUiState> = combine(
         repository.garmentsFlow,
@@ -89,7 +91,25 @@ class ClosetViewModel(
         initialValue = ClosetUiState()
     )
 
-    fun createCameraCaptureUri(): Pair<Uri, File> = imageProcessor.createTempCameraCaptureUri()
+    fun prepareCameraCapture(): Uri {
+        pendingCameraFile?.delete()
+        val (uri, file) = imageProcessor.createTempCameraCaptureUri()
+        pendingCameraUri = uri
+        pendingCameraFile = file
+        return uri
+    }
+
+    fun onCameraCaptureResult(success: Boolean) {
+        val capturedUri = pendingCameraUri
+        val capturedFile = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (success && capturedUri != null) {
+            importImages(listOf(capturedUri))
+        } else {
+            capturedFile?.delete()
+        }
+    }
 
     fun toggleCategoryFilter(category: GarmentCategory) {
         filters.value = filters.value.copy(
