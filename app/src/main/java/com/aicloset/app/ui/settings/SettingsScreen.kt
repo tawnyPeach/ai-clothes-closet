@@ -5,17 +5,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +50,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -63,8 +69,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -84,6 +89,10 @@ import com.aicloset.app.domain.model.AppThemeMode
 import com.aicloset.app.domain.model.DefaultLocations
 import com.aicloset.app.domain.model.SupportedCurrencies
 import com.aicloset.app.domain.model.SupportedGeminiModels
+import com.aicloset.app.ui.theme.EditorialEyebrowRow
+import com.aicloset.app.ui.theme.EditorialHairlineCard
+import com.aicloset.app.ui.theme.EditorialHeaderBar
+import com.aicloset.app.ui.theme.EditorialIconCircleButton
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -141,22 +150,20 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = modifier,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp)
+            )
+        },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Column {
-                        Text("Settings", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            text = "Private on-device storage · v2.1.2",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            EditorialHeaderBar(
+                title = "Settings",
+                subtitle = "MyWardrobe · Private on-device storage · v3.0.0"
             )
         }
     ) { innerPadding ->
@@ -165,22 +172,24 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 116.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Appearance & Studio Look
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Appearance & Studio", style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            Icons.Outlined.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text("Appearance & Studio", style = MaterialTheme.typography.headlineSmall)
                     }
 
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -189,10 +198,12 @@ fun SettingsScreen(
                                 selected = uiState.themeMode == mode,
                                 onClick = { viewModel.onThemeModeSelected(mode) },
                                 shape = SegmentedButtonDefaults.itemShape(index, AppThemeMode.entries.size),
-                                label = { Text(mode.label) }
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) }
                             )
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -200,10 +211,10 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Studio Grey Cards", style = MaterialTheme.typography.bodyLarge)
+                            Text("Studio Grey Cards", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "Display cutouts on a soft studio-grey backdrop with a subtle shadow. Garment colors are never altered.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -216,16 +227,12 @@ fun SettingsScreen(
             }
 
             // Gemini API section + Test API Key
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Gemini AI Configuration", style = MaterialTheme.typography.titleMedium)
+                    Text("Gemini AI Configuration", style = MaterialTheme.typography.headlineSmall)
 
                     OutlinedTextField(
                         value = uiState.apiKey,
@@ -275,7 +282,7 @@ fun SettingsScreen(
                                             Text(option.label, style = MaterialTheme.typography.bodyLarge)
                                             Text(
                                                 "${option.id} · ${option.description}",
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -292,7 +299,9 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = viewModel::testApiKey,
                         enabled = !uiState.isTestingKey,
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
                     ) {
                         if (uiState.isTestingKey) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -306,7 +315,7 @@ fun SettingsScreen(
                     uiState.apiKeyTestResult?.let { res ->
                         Surface(
                             color = if (res.success) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.secondaryContainer
                             } else {
                                 MaterialTheme.colorScheme.errorContainer
                             },
@@ -315,9 +324,9 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = res.message,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = if (res.success) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                    MaterialTheme.colorScheme.onSecondaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 },
@@ -329,11 +338,7 @@ fun SettingsScreen(
             }
 
             // Weather Location + City Search + Use GPS
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -344,8 +349,13 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Weather Location", style = MaterialTheme.typography.titleMedium)
+                            Icon(
+                                Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text("Weather Location", style = MaterialTheme.typography.headlineSmall)
                         }
                         TextButton(
                             onClick = {
@@ -359,16 +369,17 @@ fun SettingsScreen(
                                     locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                                 }
                             },
-                            enabled = !uiState.isLocatingGps
+                            enabled = !uiState.isLocatingGps,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             if (uiState.isLocatingGps) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(4.dp))
                                 Text("Locating…")
                             } else {
-                                Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Use GPS")
+                                Text("Use GPS", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
                             }
                         }
                     }
@@ -382,13 +393,11 @@ fun SettingsScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = viewModel::searchCities, enabled = !uiState.isSearchingCities) {
-                            if (uiState.isSearchingCities) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Outlined.Search, contentDescription = "Search cities")
-                            }
-                        }
+                        EditorialIconCircleButton(
+                            icon = Icons.Outlined.Search,
+                            contentDescription = "Search cities",
+                            onClick = viewModel::searchCities
+                        )
                     }
 
                     if (uiState.citySearchResults.isNotEmpty()) {
@@ -403,7 +412,7 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         city.displayLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
@@ -447,6 +456,7 @@ fun SettingsScreen(
                         DefaultLocations.presets.forEach { preset ->
                             AssistChip(
                                 onClick = { viewModel.applyLocationPreset(preset) },
+                                shape = RoundedCornerShape(999.dp),
                                 label = { Text(preset.cityName) }
                             )
                         }
@@ -455,18 +465,19 @@ fun SettingsScreen(
             }
 
             // Morning Widget & Alerts
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Morning Widget & Alerts", style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text("Morning Widget & Alerts", style = MaterialTheme.typography.headlineSmall)
                     }
 
                     Row(
@@ -475,10 +486,10 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Auto-refresh widget daily", style = MaterialTheme.typography.bodyLarge)
+                            Text("Auto-refresh widget daily", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "Updates weather & promotes planned Calendar outfits automatically each morning.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -489,16 +500,23 @@ fun SettingsScreen(
                     }
 
                     if (uiState.morningWidgetAutoRefresh) {
-                        Text("Preferred Refresh Time", style = MaterialTheme.typography.labelLarge)
+                        EditorialEyebrowRow("Preferred Refresh Time")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(6, 7, 8, 9).forEach { hour ->
                                 FilterChip(
                                     selected = uiState.morningRefreshHour == hour,
                                     onClick = { viewModel.onMorningRefreshHourSelected(hour) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
                                     label = { Text("$hour:00 AM") }
                                 )
                             }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -506,10 +524,10 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text("Morning outfit notification", style = MaterialTheme.typography.bodyLarge)
+                                Text("Morning outfit notification", style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "Sends one daily reminder with weather and today's look.",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -537,16 +555,12 @@ fun SettingsScreen(
             }
 
             // Personal Style Memory & Currency
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Personal Style Memory", style = MaterialTheme.typography.titleMedium)
+                    Text("Personal Style Memory", style = MaterialTheme.typography.headlineSmall)
 
                     OutlinedTextField(
                         value = uiState.styleNotes,
@@ -558,29 +572,32 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text("Currency for Cost-Per-Wear", style = MaterialTheme.typography.labelLarge)
+                    EditorialEyebrowRow("Currency for Cost-Per-Wear")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SupportedCurrencies.options.forEach { symbol ->
                             FilterChip(
                                 selected = uiState.currencySymbol == symbol,
                                 onClick = { viewModel.onCurrencySelected(symbol) },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 label = { Text(symbol) }
                             )
                         }
                     }
 
                     if (uiState.feedbackHistory.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                "Learned Feedback (${uiState.feedbackHistory.size})",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            EditorialEyebrowRow("Learned Feedback (${uiState.feedbackHistory.size})", modifier = Modifier.weight(1f))
                             TextButton(onClick = viewModel::clearAllFeedback) {
-                                Text("Clear All")
+                                Text("Clear All", color = MaterialTheme.colorScheme.tertiary)
                             }
                         }
                         FlowRow(
@@ -596,6 +613,7 @@ fun SettingsScreen(
                                 InputChip(
                                     selected = entry.isPositive,
                                     onClick = { viewModel.deleteFeedback(entry) },
+                                    shape = RoundedCornerShape(999.dp),
                                     leadingIcon = {
                                         Icon(
                                             if (entry.isPositive) Icons.Outlined.ThumbUp else Icons.Outlined.ThumbDown,
@@ -615,30 +633,28 @@ fun SettingsScreen(
             }
 
             // Local & Google Drive Backup/Restore (.zip)
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            EditorialHairlineCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Backup & Restore (.zip)", style = MaterialTheme.typography.titleMedium)
+                    Text("Backup & Restore (.zip)", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         "Exports your Room database and PNG cutouts (API key excluded). Restore validates safely and cleans up unused old images.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = {
-                                exportBackupLauncher.launch("ai-closet-backup-${LocalDate.now()}.zip")
+                                exportBackupLauncher.launch("mywardrobe-backup-${LocalDate.now()}.zip")
                             },
                             enabled = !uiState.isBackingUp,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f).height(46.dp)
                         ) {
-                            Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Export Zip")
                         }
@@ -647,9 +663,11 @@ fun SettingsScreen(
                                 restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                             },
                             enabled = !uiState.isBackingUp,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f).height(46.dp)
                         ) {
-                            Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Restore Zip")
                         }
@@ -660,32 +678,40 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text("Processing backup archive…", style = MaterialTheme.typography.bodyMedium)
+                            Text("Processing backup archive…", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
 
             uiState.validationError?.let { error ->
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(14.dp),
+                EditorialHairlineCard(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(14.dp))
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(14.dp)
+                    )
                 }
             }
 
             Button(
                 onClick = viewModel::saveSettings,
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp)
+                    .height(52.dp)
             ) {
                 Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Save Settings")
+                Text(
+                    "Save Settings",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
             }
         }
     }
@@ -693,10 +719,12 @@ fun SettingsScreen(
     pendingRestoreUri?.let { uri ->
         AlertDialog(
             onDismissRequest = { pendingRestoreUri = null },
-            title = { Text("Replace current closet?") },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            title = { Text("Replace current closet?", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
-                    "Restoring this backup will replace all current garments, lookbook outfits, calendar logs, and preferences (your Gemini API key stays untouched). Make sure you exported a backup if you want to keep current items."
+                    "Restoring this backup will replace all current garments, lookbook outfits, calendar logs, and preferences (your Gemini API key stays untouched). Make sure you exported a backup if you want to keep current items.",
+                    style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
@@ -706,14 +734,10 @@ fun SettingsScreen(
                         pendingRestoreUri = null
                         viewModel.restoreBackup(chosen)
                     }
-                ) {
-                    Text("Replace & Restore")
-                }
+                ) { Text("Replace & Restore") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestoreUri = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { pendingRestoreUri = null }) { Text("Cancel") }
             }
         )
     }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AI Closet</string>
-    <string name="widget_name">Today\'s Outfit</string>
-    <string name="widget_description">Shows today\'s weather and curated outfit with 1-tap Wear It.</string>
+    <string name="app_name">MyWardrobe</string>
+    <string name="widget_name">MyWardrobe · Today\'s Look</string>
+    <string name="widget_description">Glassy editorial widget showing today\'s weather and outfit with 1-tap Wear Today.</string>
 </resources>

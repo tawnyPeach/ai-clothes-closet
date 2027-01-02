@@ -42,37 +42,44 @@ object OutfitShareRenderer {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH, CARD_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Studio light-grey backdrop with subtle vertical gradient
+        // Editorial warm alabaster backdrop with subtle vertical gradient
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, CARD_HEIGHT.toFloat(),
-                intArrayOf(Color.parseColor("#F1F2F4"), Color.parseColor("#E6E8EB")),
+                intArrayOf(Color.parseColor("#F8F7F4"), Color.parseColor("#F2F0EB")),
                 floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bgPaint)
 
-        // Subtle inner studio stage frame
+        // Subtle inner studio stage frame with 2px editorial hairline border
         val stageRect = RectF(60f, 185f, CARD_WIDTH - 60f, CARD_HEIGHT - 165f)
         val stagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#ECEEF0")
         }
         canvas.drawRoundRect(stageRect, 44f, 44f, stagePaint)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.parseColor("#E6E3DC")
+        }
+        canvas.drawRoundRect(stageRect, 44f, 44f, borderPaint)
 
-        // Header text
+        // Editorial serif header text
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1C1C1A")
-            textSize = 52f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = Color.parseColor("#141413")
+            textSize = 54f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val cleanTitle = title.ifBlank { "Styled Outfit" }.take(34)
         canvas.drawText(cleanTitle, CARD_WIDTH / 2f, 108f, titlePaint)
 
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#5C5A54")
-            textSize = 30f
+            color = Color.parseColor("#6E6B64")
+            textSize = 29f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
         val cleanSub = subtitle?.takeIf { it.isNotBlank() }?.take(48)
@@ -171,8 +178,9 @@ object OutfitShareRenderer {
         // Piece summary strip & subtle branding footer
         val itemNamesLine = garments.take(4).joinToString(" · ") { it.name }.take(64)
         val namesPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#44423E")
+            color = Color.parseColor("#6E6B64")
             textSize = 26f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
         if (itemNamesLine.isNotBlank()) {
@@ -180,12 +188,13 @@ object OutfitShareRenderer {
         }
 
         val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#3E5242")
+            color = Color.parseColor("#141413")
             textSize = 24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.22f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("AI CLOSET", CARD_WIDTH / 2f, CARD_HEIGHT - 56f, brandPaint)
+        canvas.drawText("MYWARDROBE", CARD_WIDTH / 2f, CARD_HEIGHT - 56f, brandPaint)
 
         val outFile = File(shareDir, "outfit_${UUID.randomUUID()}.png")
         FileOutputStream(outFile).use { fos ->

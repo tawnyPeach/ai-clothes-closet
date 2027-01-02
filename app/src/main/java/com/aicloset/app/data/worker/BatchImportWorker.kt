@@ -40,7 +40,7 @@ class BatchImportWorker(
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         createForegroundInfo(
-            title = "AI Closet background import",
+            title = "MyWardrobe background import",
             text = "Preparing garment photos…",
             current = 0,
             max = 0
@@ -142,7 +142,7 @@ class BatchImportWorker(
             postNotification(
                 context = applicationContext,
                 notificationId = COMPLETION_NOTIFICATION_ID,
-                title = "AI Closet import complete",
+                title = "MyWardrobe import complete",
                 text = summaryText,
                 current = 0,
                 max = 0,
@@ -168,7 +168,7 @@ class BatchImportWorker(
                 postNotification(
                     context = applicationContext,
                     notificationId = COMPLETION_NOTIFICATION_ID,
-                    title = "AI Closet import cancelled",
+                    title = "MyWardrobe import cancelled",
                     text = "Background import stopped.",
                     current = 0,
                     max = 0,
@@ -200,7 +200,7 @@ class BatchImportWorker(
             postNotification(
                 context = applicationContext,
                 notificationId = COMPLETION_NOTIFICATION_ID,
-                title = "AI Closet import failed",
+                title = "MyWardrobe import failed",
                 text = msg,
                 current = 0,
                 max = 0,

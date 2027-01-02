@@ -26,13 +26,13 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 enum class InsightsMode(val label: String) {
-    GAP_ANALYZER("Gap Analyzer"),
-    STATS("Stats"),
+    GAP_ANALYZER("Wardrobe Gaps"),
+    STATS("Overview"),
     CALENDAR("Calendar")
 }
 
 data class InsightsUiState(
-    val mode: InsightsMode = InsightsMode.GAP_ANALYZER,
+    val mode: InsightsMode = InsightsMode.STATS,
     val focus: String = "Balanced everyday capsule",
     val isAnalyzing: Boolean = false,
     val analysisStatus: String? = null,
@@ -57,7 +57,7 @@ data class InsightsUiState(
 )
 
 private data class InsightsLocalState(
-    val mode: InsightsMode = InsightsMode.GAP_ANALYZER,
+    val mode: InsightsMode = InsightsMode.STATS,
     val focus: String = "Balanced everyday capsule",
     val isAnalyzing: Boolean = false,
     val analysisStatus: String? = null,

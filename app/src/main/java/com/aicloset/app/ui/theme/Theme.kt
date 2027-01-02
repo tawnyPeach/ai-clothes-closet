@@ -14,51 +14,65 @@ val LocalDarkTheme = staticCompositionLocalOf { false }
 val LocalStudioPolish = staticCompositionLocalOf { true }
 
 private val LightColorScheme = lightColorScheme(
-    primary = SagePrimaryLight,
-    onPrimary = OnSagePrimaryLight,
-    primaryContainer = SageContainerLight,
-    onPrimaryContainer = OnSageContainerLight,
-    secondary = TerracottaSecondaryLight,
-    onSecondary = OnTerracottaSecondaryLight,
-    secondaryContainer = TerracottaContainerLight,
-    onSecondaryContainer = OnTerracottaContainerLight,
-    tertiary = WarmTertiaryLight,
-    background = AlabasterBackgroundLight,
-    onBackground = OnBackgroundLight,
-    surface = SurfaceLight,
-    onSurface = OnBackgroundLight,
-    surfaceVariant = SurfaceCardTonalLight,
+    primary = InkPrimaryLight,
+    onPrimary = OnInkLight,
+    primaryContainer = StudioGreyLight,
+    onPrimaryContainer = InkPrimaryLight,
+    secondary = SageSecondaryLight,
+    onSecondary = PureWhite,
+    secondaryContainer = SageContainerLight,
+    onSecondaryContainer = OnSageContainerLight,
+    tertiary = TerracottaTertiaryLight,
+    onTertiary = PureWhite,
+    tertiaryContainer = TerracottaContainerLight,
+    onTertiaryContainer = OnTerracottaContainerLight,
+    error = TerracottaTertiaryLight,
+    onError = PureWhite,
+    errorContainer = TerracottaContainerLight,
+    onErrorContainer = OnTerracottaContainerLight,
+    background = AlabasterLight,
+    onBackground = InkPrimaryLight,
+    surface = AlabasterLight,
+    onSurface = InkPrimaryLight,
+    surfaceVariant = StudioGreyLight,
     onSurfaceVariant = OnSurfaceVariantLight,
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = SurfaceCardElevatedLight,
-    surfaceContainer = SurfaceCardTonalLight,
-    surfaceContainerHigh = Color(0xFFE7E2D9),
-    outline = SurfaceOutlineLight,
-    outlineVariant = Color(0xFFE4DED4)
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = SurfaceLowLight,
+    surfaceContainer = StudioGreyLight,
+    surfaceContainerHigh = SurfaceHighLight,
+    outline = OutlineLight,
+    outlineVariant = OutlineVariantLight
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = SagePrimaryDark,
-    onPrimary = OnSagePrimaryDark,
-    primaryContainer = SageContainerDark,
-    onPrimaryContainer = OnSageContainerDark,
-    secondary = TerracottaSecondaryDark,
-    onSecondary = OnTerracottaSecondaryDark,
-    secondaryContainer = TerracottaContainerDark,
-    onSecondaryContainer = OnTerracottaContainerDark,
-    tertiary = WarmTertiaryDark,
-    background = CharcoalBackgroundDark,
-    onBackground = OnBackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnBackgroundDark,
-    surfaceVariant = SurfaceCardTonalDark,
+    primary = AlabasterPrimaryDark,
+    onPrimary = OnAlabasterDark,
+    primaryContainer = StudioContainerDark,
+    onPrimaryContainer = AlabasterPrimaryDark,
+    secondary = SageSecondaryDark,
+    onSecondary = Color(0xFF13261A),
+    secondaryContainer = SageContainerDark,
+    onSecondaryContainer = OnSageContainerDark,
+    tertiary = TerracottaTertiaryDark,
+    onTertiary = Color(0xFF3E180B),
+    tertiaryContainer = TerracottaContainerDark,
+    onTertiaryContainer = OnTerracottaContainerDark,
+    error = TerracottaTertiaryDark,
+    onError = Color(0xFF3E180B),
+    errorContainer = TerracottaContainerDark,
+    onErrorContainer = OnTerracottaContainerDark,
+    background = CharcoalDark,
+    onBackground = AlabasterPrimaryDark,
+    surface = CharcoalDark,
+    onSurface = AlabasterPrimaryDark,
+    surfaceVariant = StudioContainerDark,
     onSurfaceVariant = OnSurfaceVariantDark,
-    surfaceContainerLowest = Color(0xFF0E0F0D),
-    surfaceContainerLow = SurfaceCardElevatedDark,
-    surfaceContainer = SurfaceCardTonalDark,
-    surfaceContainerHigh = Color(0xFF2D302A),
-    outline = SurfaceOutlineDark,
-    outlineVariant = Color(0xFF31342E)
+    surfaceContainerLowest = SurfaceLowestDark,
+    surfaceContainerLow = SurfaceLowDark,
+    surfaceContainer = StudioContainerDark,
+    surfaceContainerHigh = SurfaceHighDark,
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark
 )
 
 @Composable
@@ -100,4 +114,14 @@ fun statusBadgeColors(
     } else {
         StatusLaundryContainerLight to StatusLaundryContentLight
     }
+}
+
+@Composable
+fun statusDotColor(
+    status: GarmentStatus,
+    darkTheme: Boolean = LocalDarkTheme.current
+): Color = when (status) {
+    GarmentStatus.CLEAN -> if (darkTheme) StatusDotCleanDark else StatusDotCleanLight
+    GarmentStatus.WORN -> if (darkTheme) StatusDotWornDark else StatusDotWornLight
+    GarmentStatus.IN_LAUNDRY -> if (darkTheme) StatusDotLaundryDark else StatusDotLaundryLight
 }

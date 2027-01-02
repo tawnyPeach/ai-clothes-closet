@@ -161,7 +161,7 @@ class MorningWidgetRefreshWorker(
                 "Morning Outfit Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Daily weather and outfit reminder from AI Closet."
+                description = "Daily weather and outfit reminder from MyWardrobe."
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)

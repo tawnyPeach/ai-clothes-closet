@@ -1,8 +1,14 @@
-# AI Closet (v2.1.2) — Offline-First Native Android Wardrobe & Stylist
+# MyWardrobe (v3.0.0) — Offline-First Native Android Wardrobe & Stylist
 
-A complete, offline-first native Android AI Clothes Closet app built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room v3 (KSP)**, **WorkManager**, **Jetpack Glance Widgets**, **DataStore**, **ML Kit Subject Segmentation**, **Open-Meteo Weather & Geocoding**, and the **Gemini Developer REST API** (BYOK — no backend server required).
+A complete, offline-first native Android wardrobe and AI stylist app built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room v3 (KSP)**, **WorkManager**, **Jetpack Glance Widgets**, **DataStore**, **ML Kit Subject Segmentation**, **Open-Meteo Weather & Geocoding**, and the **Gemini Developer REST API** (BYOK — no backend server required).
 
 All photos, transparent cutouts, wardrobe history, wear logs, and API settings stay strictly local on your device.
+
+## What's New in v3.0.0 (Editorial Redesign, Rebrand & Glassy Widget)
+- **Editorial Wardrobe UI/UX:** Faithful implementation of the calm luxury editorial design system featuring warm alabaster (`#F8F7F4`) and charcoal dark (`#141413`) surfaces, bundled **Playfair Display** serif headings & **Albert Sans** body typography, crisp `1dp` hairline cards, underline sub-tabs, floating pill bottom navigation, `3:4` studio garment cards with status dots, and clean Filter/Sort modal sheet.
+- **Rebranded to MyWardrobe & Modern Monogram Logo:** Updated app name, notifications, share-card branding (`MYWARDROBE` editorial PNG flat-lays), and new minimalist architectural hanger + geometric `M/W` adaptive icon (with Android 13+ monochrome themed layer). Keeps `applicationId = "com.aicloset.app"` unchanged for seamless zero-data-loss upgrades.
+- **Glassy Morning Outfit Widget:** Rebuilt Jetpack Glance widget with translucent frosted-glass light/dark surfaces, subtle luminous borders, editorial serif outfit titles, weather pill, equal-width studio garment tiles, and custom full-pill **Wear Today** / **Stylist →** buttons.
+- **Redesigned Garment Detail, Stylist & Insights:** Hero studio canvas with floating `Cutout | Original` pill & brush icon, circular color-swatch dots with ink selection ring, 2×2 editorial outfit collage cards, typographic 3-column Insights Overview stats, muted sage Wardrobe Score bar, and crisp Wear Calendar dots.
 
 ## What's New in v2.1.2 (Background Import Reliability Fix)
 - **Foreground Service (`dataSync`) + Expedited Work:** Promotes `BatchImportWorker` to a proper `dataSync` foreground service so Android won't stall or kill multi-photo imports when you switch apps or lock your phone.
